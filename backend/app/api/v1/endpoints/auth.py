@@ -12,15 +12,17 @@ from app.core.redis_client import get_redis
 from app.models.user import User
 from app.schemas.auth import (
     AuthResult,
+    ForgotPasswordRequest,
     LoginRequest,
     LoginResult,
     RefreshRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenPair,
 )
 from app.schemas.common import Envelope, ok
 from app.schemas.user import ChangePasswordRequest, UserRead
-from app.services import auth_service
+from app.services import auth_service, password_reset_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -62,6 +64,28 @@ async def logout(_: User = Depends(get_current_user)) -> dict:
     # Tokens are stateless; the client discards them. A Redis blocklist can be
     # layered in here for true server-side revocation in a later phase.
     return ok({"message": "Logged out successfully."})
+
+
+@router.post("/forgot-password", response_model=Envelope[dict])
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> dict:
+    message = await password_reset_service.request_reset(db, redis, str(payload.email))
+    return ok({"message": message})
+
+
+@router.post("/reset-password", response_model=Envelope[dict])
+async def reset_password(
+    payload: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+) -> dict:
+    await password_reset_service.reset_password(
+        db, redis, payload.token, payload.new_password
+    )
+    return ok({"message": "Your password has been reset. You can sign in now."})
 
 
 @router.get("/me", response_model=Envelope[UserRead])

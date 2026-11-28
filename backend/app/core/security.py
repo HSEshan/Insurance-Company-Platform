@@ -14,7 +14,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.config import settings
 
-TokenType = Literal["access", "refresh", "mfa"]
+TokenType = Literal["access", "refresh", "mfa", "password_reset"]
 
 
 # --------------------------------------------------------------------------- #
@@ -84,6 +84,20 @@ def create_mfa_token(subject: str, extra_claims: dict[str, Any] | None = None) -
         subject,
         "mfa",
         timedelta(minutes=settings.MFA_CHALLENGE_TTL_MINUTES),
+        extra_claims,
+    )
+
+
+def create_password_reset_token(
+    subject: str, extra_claims: dict[str, Any] | None = None
+) -> str:
+    """Signed, time-limited token for the emailed reset link. Like the ``mfa``
+    token it cannot call the API; ``password_reset_service`` adds a fingerprint
+    of the current password hash so the link stops working once it is used."""
+    return _create_token(
+        subject,
+        "password_reset",
+        timedelta(minutes=settings.PASSWORD_RESET_TTL_MINUTES),
         extra_claims,
     )
 

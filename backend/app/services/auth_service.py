@@ -127,7 +127,8 @@ async def authenticate(
 
     if user.mfa_method is not None:
         # Password is right; the lockout counter is cleared only once the second
-        # factor passes too.
+        # factor passes too. Don't send another code while 2FA is locked.
+        await _ensure_mfa_not_locked(redis, user)
         return LoginResult(mfa_required=True, challenge=await _start_challenge(redis, user))
 
     await redis.delete(_lockout_key(email))
@@ -188,6 +189,32 @@ def _used_key(jti: str) -> str:
     return f"mfa:challenge:{jti}:used"
 
 
+def _mfa_failures_key(user: User) -> str:
+    # By user id, not email: a new challenge or an email change must not reset it.
+    return f"mfa:failures:{user.id}"
+
+
+async def _ensure_mfa_not_locked(redis: Redis, user: User) -> None:
+    failures = await redis.get(_mfa_failures_key(user))
+    if failures is not None and int(failures) >= settings.MFA_MAX_FAILED_ATTEMPTS:
+        raise AuthError(
+            "Too many incorrect codes. Two-factor sign-in is temporarily locked. "
+            "Please try again later.",
+            code="MFA_LOCKED",
+            status_code=429,
+        )
+
+
+async def _count_mfa_failure(redis: Redis, user: User) -> None:
+    """Count a wrong code across challenges so new challenges can't reset the budget."""
+    key = _mfa_failures_key(user)
+    failures = await redis.incr(key)
+    # Start the window on the first failure; restart it when the lock engages so
+    # the lock always lasts the full LOGIN_LOCKOUT_MINUTES.
+    if failures == 1 or failures >= settings.MFA_MAX_FAILED_ATTEMPTS:
+        await redis.expire(key, settings.LOGIN_LOCKOUT_MINUTES * 60)
+
+
 async def _user_from_mfa_token(
     db: AsyncSession, redis: Redis, token: str
 ) -> tuple[User, str]:
@@ -219,6 +246,7 @@ async def complete_mfa_challenge(
 ) -> LoginResult:
     user, jti = await _user_from_mfa_token(db, redis, mfa_token)
     await _ensure_not_locked(redis, user.email)
+    await _ensure_mfa_not_locked(redis, user)
 
     attempts_key = f"mfa:challenge:{jti}:attempts"
     attempts = await redis.incr(attempts_key)
@@ -235,6 +263,7 @@ async def complete_mfa_challenge(
         factor = await mfa_service.verify_second_factor(redis, user, code)
     except AuthError:
         await _count_failure(redis, user.email)
+        await _count_mfa_failure(redis, user)
         await audit_service.record(
             db,
             action="auth.mfa_failed",
@@ -248,7 +277,7 @@ async def complete_mfa_challenge(
 
     # Single-use: the same token can't mint a second session within its TTL.
     await redis.set(_used_key(jti), "1", ex=settings.MFA_CHALLENGE_TTL_MINUTES * 60)
-    await redis.delete(_lockout_key(user.email), attempts_key)
+    await redis.delete(_lockout_key(user.email), _mfa_failures_key(user), attempts_key)
     if factor == "recovery":
         await audit_service.record(
             db,

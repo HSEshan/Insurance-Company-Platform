@@ -424,3 +424,86 @@ def test_mfa_token_has_its_own_type() -> None:
     assert payload["type"] == "mfa"
     assert payload["method"] == "totp"
     assert payload["jti"]
+
+
+# --------------------------------------------------------------------------- #
+# Second-factor lockout across challenges                                      #
+# --------------------------------------------------------------------------- #
+class FakeDb:
+    def __init__(self, user: User) -> None:
+        self.user = user
+
+    async def scalar(self, _stmt):
+        return self.user
+
+
+@pytest.fixture
+def mfa_login(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis):
+    from app.services import audit_service, auth_service
+
+    async def _no_audit(*_args, **_kwargs) -> None:
+        return None
+
+    async def _finish(_db, user, *, factor):
+        return ("signed-in", factor)
+
+    monkeypatch.setattr(audit_service, "record", _no_audit)
+    monkeypatch.setattr(auth_service, "_finish_login", _finish)
+    secret = pyotp.random_base32()
+    user = make_user(
+        mfa_method=MfaMethod.totp, totp_secret_encrypted=encrypt_pii(secret)
+    )
+
+    async def attempt(code: str):
+        token = create_mfa_token(str(user.id), {"method": "totp"})
+        return await auth_service.complete_mfa_challenge(
+            FakeDb(user), redis, token, code
+        )
+
+    return auth_service, user, secret, attempt
+
+
+async def test_mfa_failures_lock_across_challenges(
+    mfa_login, redis: FakeRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth_service, user, secret, attempt = mfa_login
+    # Keep the password counter out of the way so only the MFA counter can lock.
+    monkeypatch.setattr(settings, "MAX_LOGIN_ATTEMPTS", 100)
+    # Each wrong code uses a brand-new challenge, so the per-challenge cap never hits.
+    for _ in range(settings.MFA_MAX_FAILED_ATTEMPTS):
+        with pytest.raises(AuthError) as exc:
+            await attempt("aaaaa-aaaaa")
+        assert exc.value.code == "INVALID_CODE"
+
+    key = auth_service._mfa_failures_key(user)
+    assert redis.ttls[key] == settings.LOGIN_LOCKOUT_MINUTES * 60
+    # Locked: even the correct code is refused, and nothing is counted further.
+    with pytest.raises(AuthError) as exc:
+        await attempt(pyotp.TOTP(secret).now())
+    assert exc.value.code == "MFA_LOCKED"
+    assert exc.value.status_code == 429
+    assert int(redis.store[key]) == settings.MFA_MAX_FAILED_ATTEMPTS
+
+
+async def test_mfa_lock_blocks_new_challenges(mfa_login, redis: FakeRedis) -> None:
+    auth_service, user, _secret, _attempt = mfa_login
+    redis.store[auth_service._mfa_failures_key(user)] = str(
+        settings.MFA_MAX_FAILED_ATTEMPTS
+    )
+    with pytest.raises(AuthError) as exc:
+        await auth_service.authenticate(FakeDb(user), redis, user.email, "Passw0rd!")
+    assert exc.value.code == "MFA_LOCKED"
+
+
+async def test_mfa_success_resets_failure_counter(
+    mfa_login, redis: FakeRedis
+) -> None:
+    auth_service, user, secret, attempt = mfa_login
+    for _ in range(settings.MFA_MAX_FAILED_ATTEMPTS - 1):
+        with pytest.raises(AuthError):
+            await attempt("aaaaa-aaaaa")
+    key = auth_service._mfa_failures_key(user)
+    assert int(redis.store[key]) == settings.MFA_MAX_FAILED_ATTEMPTS - 1
+
+    assert await attempt(pyotp.TOTP(secret).now()) == ("signed-in", "totp")
+    assert key not in redis.store

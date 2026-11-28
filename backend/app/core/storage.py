@@ -13,9 +13,11 @@ removal — are pushed onto a worker thread so they never block the event loop.
 from __future__ import annotations
 
 import enum
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
+from urllib.parse import quote
 
 from anyio import to_thread
 from minio import Minio
@@ -104,11 +106,43 @@ def presigned_put_url(bucket: str, key: str) -> str:
     )
 
 
+def _clean_file_name(file_name: str) -> str:
+    """Drop characters that could break out of, or spoof, a header value.
+
+    Removes control characters (CR/LF included), quotes, backslashes and path
+    separators; what is left is the name the user sees in their save dialog.
+    """
+    cleaned = "".join(
+        c
+        for c in file_name
+        # Category C covers CR/LF and other controls plus format characters
+        # such as U+202E (right-to-left override), used to spoof extensions.
+        if c not in '"\\/' and unicodedata.category(c)[0] != "C"
+    ).strip(" .")
+    return cleaned or "download"
+
+
+def content_disposition(file_name: str) -> str:
+    """``attachment`` header with an ASCII fallback plus RFC 5987 ``filename*``."""
+    cleaned = _clean_file_name(file_name)
+    ascii_fallback = (
+        unicodedata.normalize("NFKD", cleaned)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .strip(" .")
+        or "download"
+    )
+    # Escape ``%`` too: some browsers percent-decode the plain ``filename``.
+    ascii_fallback = ascii_fallback.replace("%", "_")
+    encoded = quote(cleaned, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
+
+
 def presigned_get_url(bucket: str, key: str, *, file_name: str | None = None) -> str:
     # Force a download with the original filename rather than the opaque
     # storage key, which is a UUID path.
     response_headers = (
-        {"response-content-disposition": f'attachment; filename="{file_name}"'}
+        {"response-content-disposition": content_disposition(file_name)}
         if file_name
         else None
     )

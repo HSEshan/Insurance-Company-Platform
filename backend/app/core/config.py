@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     OTP_MAX_ATTEMPTS: int = 5
     OTP_RESEND_COOLDOWN_SECONDS: int = 60
     MFA_CHALLENGE_TTL_MINUTES: int = 5
+    # Wrong second-factor codes per user, counted across sign-in challenges.
+    # Reaching it locks 2FA sign-in for LOGIN_LOCKOUT_MINUTES.
+    MFA_MAX_FAILED_ATTEMPTS: int = 5
     TOTP_ISSUER: str = "InsureCo"
     MFA_RECOVERY_CODE_COUNT: int = 10
 

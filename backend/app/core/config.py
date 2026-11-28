@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # --- Auth hardening ---
     MAX_LOGIN_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
+    # Emailed "forgot password" links (signed, single-use via a password-hash
+    # fingerprint). Requests per address are throttled by the cooldown.
+    PASSWORD_RESET_TTL_MINUTES: int = 60
+    PASSWORD_RESET_COOLDOWN_SECONDS: int = 60
 
     # --- Verification codes & two-factor auth ---
     # Delivery providers. "simulated" logs the message instead of sending it;

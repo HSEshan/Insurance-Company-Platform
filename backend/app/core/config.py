@@ -6,7 +6,7 @@ Uses pydantic-settings so every value is validated and typed at startup.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, computed_field
+from pydantic import Field, PostgresDsn, RedisDsn, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     # When a simulated provider handles a message, echo the code back in the API
     # response so the demo is usable without a real inbox/phone. Never enable
     # this with a real provider (it is ignored for non-simulated deliveries).
-    OTP_EXPOSE_SIMULATED_CODES: bool = True
+    OTP_EXPOSE_SIMULATED_CODES: bool = False
     OTP_LENGTH: int = 6
     OTP_TTL_MINUTES: int = 10
     OTP_MAX_ATTEMPTS: int = 5
@@ -87,6 +87,29 @@ class Settings(BaseSettings):
     MINIO_REGION: str = "us-east-1"
     PRESIGNED_URL_EXPIRY_MINUTES: int = 15
     MAX_UPLOAD_SIZE_MB: int = 25
+
+    @model_validator(mode="after")
+    def _reject_insecure_production_defaults(self) -> "Settings":
+        """Refuse to start in production with any of the public dev defaults."""
+        if self.APP_ENV != "production":
+            return self
+        insecure = [
+            name
+            for name, is_default in {
+                "SECRET_KEY": self.SECRET_KEY.startswith("CHANGE_ME"),
+                "ENCRYPTION_KEY": self.ENCRYPTION_KEY.startswith("dev-only"),
+                "MINIO_ACCESS_KEY": self.MINIO_ACCESS_KEY in ("minioadmin", "")
+                or self.MINIO_ACCESS_KEY.startswith("CHANGE_ME"),
+                "MINIO_SECRET_KEY": self.MINIO_SECRET_KEY in ("minioadmin", "")
+                or self.MINIO_SECRET_KEY.startswith("CHANGE_ME"),
+            }.items()
+            if is_default
+        ]
+        if insecure:
+            raise ValueError(
+                "Insecure default values in production settings: " + ", ".join(insecure)
+            )
+        return self
 
     @computed_field  # type: ignore[prop-decorator]
     @property

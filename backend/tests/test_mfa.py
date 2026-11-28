@@ -62,6 +62,13 @@ class FakeRedis:
         return int(key in self.store)
 
 
+@pytest.fixture(autouse=True)
+def _expose_simulated_codes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The code default is False (safe for production); these tests exercise the
+    # demo setup from .env.docker, which turns it on.
+    monkeypatch.setattr(settings, "OTP_EXPOSE_SIMULATED_CODES", True)
+
+
 @pytest.fixture
 def redis() -> FakeRedis:
     return FakeRedis()

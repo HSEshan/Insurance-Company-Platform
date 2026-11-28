@@ -5,10 +5,11 @@
 #
 # Usage (on the server):
 #   cp backend/.env.production.example backend/.env.production  # edit secrets
-#   # optional root .env for Compose substitution:
+#   # REQUIRED root .env for Compose substitution (compose refuses to start
+#   # without these; never use the MinIO default minioadmin credentials):
 #   #   PUBLIC_APP_ORIGIN=https://insurance.example.com
-#   #   MINIO_ROOT_USER=...
-#   #   MINIO_ROOT_PASSWORD=...
+#   #   MINIO_ROOT_USER=...      # e.g. openssl rand -hex 10
+#   #   MINIO_ROOT_PASSWORD=...  # e.g. openssl rand -hex 24
 #   docker compose -f docker-compose.prod.yml up --build -d
 #   docker compose -f docker-compose.prod.yml exec backend python -m scripts.seed
 #
@@ -56,9 +57,9 @@ services:
     user: "0:0"
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-minioadmin}"
-      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-minioadmin}"
-      MINIO_API_CORS_ALLOW_ORIGIN: "${PUBLIC_APP_ORIGIN:-https://insurance.example.com}"
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}"
+      MINIO_API_CORS_ALLOW_ORIGIN: "${PUBLIC_APP_ORIGIN:?set PUBLIC_APP_ORIGIN in .env}"
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"

@@ -121,7 +121,11 @@ server {
     proxy_buffering off;
     proxy_request_buffering off;
 
-    location / {
+    # Only presigned object requests on the app's four buckets reach MinIO.
+    # Everything else (ListBuckets at "/", the admin API and metrics under
+    # /minio/, bucket-level calls) is refused here.
+    location ~ ^/(policy-documents|claim-documents|customer-documents|temp-uploads)/.+ {
+        limit_except GET PUT HEAD OPTIONS { deny all; }
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -131,5 +135,9 @@ server {
         proxy_set_header Connection "";
         chunked_transfer_encoding off;
         proxy_pass http://insureco_minio;
+    }
+
+    location / {
+        return 403;
     }
 }

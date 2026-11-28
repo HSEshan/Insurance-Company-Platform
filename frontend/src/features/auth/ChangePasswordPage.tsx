@@ -7,7 +7,7 @@ import { ShieldCheck } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
 import { Alert, Button, Field, Input } from "../../components/ui";
-import type { Envelope, User } from "../../types";
+import type { AuthResult, Envelope } from "../../types";
 
 const schema = z
   .object({
@@ -24,7 +24,7 @@ type FormValues = z.infer<typeof schema>;
 
 export function ChangePasswordPage() {
   const navigate = useNavigate();
-  const { user, setUser, isAuthenticated } = useAuthStore();
+  const { user, setAuth, isAuthenticated } = useAuthStore();
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -40,12 +40,14 @@ export function ChangePasswordPage() {
   async function onSubmit(values: FormValues) {
     setServerError(null);
     try {
-      const res = await api.post<Envelope<User>>("/auth/change-password", {
+      const res = await api.post<Envelope<AuthResult>>("/auth/change-password", {
         current_password: values.current_password,
         new_password: values.new_password,
       });
-      if (res.data.data) {
-        setUser(res.data.data);
+      // The change revokes every earlier session, including this one's tokens.
+      const result = res.data.data;
+      if (result) {
+        setAuth(result.user, result.tokens.access_token, result.tokens.refresh_token);
       }
       navigate("/dashboard", { replace: true });
     } catch (error) {

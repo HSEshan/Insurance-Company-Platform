@@ -93,11 +93,11 @@ async def me(current_user: User = Depends(get_current_user)) -> dict:
     return ok(UserRead.model_validate(current_user))
 
 
-@router.post("/change-password", response_model=Envelope[UserRead])
+@router.post("/change-password", response_model=Envelope[AuthResult])
 async def change_password(
     payload: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    user = await auth_service.change_password(db, current_user, payload)
-    return ok(UserRead.model_validate(user))
+    # Returns a fresh token pair: the change revokes all earlier sessions.
+    return ok(await auth_service.change_password(db, current_user, payload))

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import decode_token
+from app.core.security import decode_token, token_matches_password
 from app.models.enums import UserRole
 from app.models.user import User
 
@@ -68,6 +68,9 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated"
         )
+    if not token_matches_password(payload, user.hashed_password):
+        # Issued before the latest password change/reset: that revoked it.
+        raise _unauthorized("Session expired. Please sign in again.")
     return user
 
 

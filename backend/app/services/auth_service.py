@@ -18,6 +18,8 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    password_fingerprint,
+    token_matches_password,
     verify_password,
 )
 from app.models.customer import Customer
@@ -35,10 +37,13 @@ def _lockout_key(email: str) -> str:
 
 
 def _build_token_pair(user: User) -> TokenPair:
-    claims = {"role": user.role.value, "email": user.email}
+    # ``pwf`` ties both tokens to the current password: a change or reset
+    # revokes every existing session (see ``token_matches_password``).
+    pwf = {"pwf": password_fingerprint(user.hashed_password)}
+    claims = {"role": user.role.value, "email": user.email, **pwf}
     return TokenPair(
         access_token=create_access_token(str(user.id), extra_claims=claims),
-        refresh_token=create_refresh_token(str(user.id)),
+        refresh_token=create_refresh_token(str(user.id), extra_claims=pwf),
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
 
@@ -275,7 +280,12 @@ async def resend_mfa_code(db: AsyncSession, redis: Redis, mfa_token: str) -> Cod
 
 async def change_password(
     db: AsyncSession, user: User, payload: ChangePasswordRequest
-) -> User:
+) -> AuthResult:
+    """Change the password and revoke every other session.
+
+    Existing tokens carry the old password's fingerprint and stop working, so
+    the caller gets a fresh pair to keep the current session signed in.
+    """
     if not verify_password(payload.current_password, user.hashed_password):
         raise AuthError("Current password is incorrect.", code="INVALID_CREDENTIALS")
     if payload.current_password == payload.new_password:
@@ -297,7 +307,7 @@ async def change_password(
     )
     await db.commit()
     await db.refresh(user)
-    return user
+    return AuthResult(user=UserRead.model_validate(user), tokens=_build_token_pair(user))
 
 
 async def refresh_tokens(db: AsyncSession, refresh_token: str) -> TokenPair:
@@ -320,5 +330,9 @@ async def refresh_tokens(db: AsyncSession, refresh_token: str) -> TokenPair:
     user = await db.scalar(select(User).where(User.id == user_id))
     if user is None or not user.is_active:
         raise AuthError("User not found or inactive.", code="INVALID_REFRESH")
+    if not token_matches_password(payload, user.hashed_password):
+        raise AuthError(
+            "Session expired. Please sign in again.", code="INVALID_REFRESH"
+        )
 
     return _build_token_pair(user)

@@ -15,7 +15,6 @@ yet authenticated.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import logging
 import uuid
@@ -28,7 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import AppError, AuthError
-from app.core.security import create_password_reset_token, decode_token, hash_password
+from app.core.security import (
+    create_password_reset_token,
+    decode_token,
+    hash_password,
+    password_fingerprint,
+)
 from app.models.user import User
 from app.services import audit_service, mfa_service
 from app.services.auth_service import _lockout_key as lockout_key
@@ -44,14 +48,6 @@ _INVALID_LINK = "This reset link is invalid or has expired. Request a new one."
 
 def _cooldown_key(email: str) -> str:
     return f"password_reset:cooldown:{email.lower()}"
-
-
-def password_fingerprint(hashed_password: str) -> str:
-    """Short keyed digest of the stored hash; changes whenever the password does."""
-    digest = hmac.new(
-        settings.SECRET_KEY.encode(), hashed_password.encode(), hashlib.sha256
-    ).hexdigest()
-    return digest[:16]
 
 
 def build_reset_token(user: User) -> str:

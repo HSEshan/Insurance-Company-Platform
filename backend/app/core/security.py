@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -68,12 +69,36 @@ def create_access_token(
     )
 
 
-def create_refresh_token(subject: str) -> str:
+def create_refresh_token(
+    subject: str, extra_claims: dict[str, Any] | None = None
+) -> str:
     return _create_token(
         subject,
         "refresh",
         timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        extra_claims,
     )
+
+
+def password_fingerprint(hashed_password: str) -> str:
+    """Short keyed digest of the stored hash; changes whenever the password does.
+
+    Access, refresh and reset tokens carry it as the ``pwf`` claim, so changing
+    or resetting a password revokes every session and link issued before it,
+    without any server-side token state.
+    """
+    digest = hmac.new(
+        settings.SECRET_KEY.encode(), hashed_password.encode(), hashlib.sha256
+    ).hexdigest()
+    return digest[:16]
+
+
+def token_matches_password(payload: dict[str, Any], hashed_password: str) -> bool:
+    """True when the token was issued for the user's current password."""
+    fingerprint = payload.get("pwf")
+    if not isinstance(fingerprint, str) or not fingerprint:
+        return False
+    return hmac.compare_digest(fingerprint, password_fingerprint(hashed_password))
 
 
 def create_mfa_token(subject: str, extra_claims: dict[str, Any] | None = None) -> str:

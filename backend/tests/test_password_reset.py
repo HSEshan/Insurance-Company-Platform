@@ -164,6 +164,7 @@ async def test_reset_sets_password_and_clears_flags(
     user = make_user(must_reset_password=True)
     token = await _issue_token(user, redis, sender)
     await redis.set(auth_service._lockout_key(user.email), "4")
+    await redis.set(auth_service._mfa_failures_key(user), "5")
     db = FakeSession(user)
 
     await password_reset_service.reset_password(db, redis, token, "N3w-password!")
@@ -173,6 +174,7 @@ async def test_reset_sets_password_and_clears_flags(
     assert db.commits == 1
     assert "auth.password_reset" in db.actions()
     assert await redis.get(auth_service._lockout_key(user.email)) is None
+    assert await redis.get(auth_service._mfa_failures_key(user)) is None
 
 
 async def test_reset_link_works_only_once(redis: FakeRedis, sender: RecordingSender) -> None:

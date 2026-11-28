@@ -36,6 +36,7 @@ from app.core.security import (
 from app.models.user import User
 from app.services import audit_service, mfa_service
 from app.services.auth_service import _lockout_key as lockout_key
+from app.services.auth_service import _mfa_failures_key as mfa_failures_key
 from app.services.delivery import get_email_sender, mask_email
 
 logger = logging.getLogger(__name__)
@@ -154,5 +155,6 @@ async def reset_password(
         new_value={"must_reset_password": False},
     )
     await db.commit()
-    # Proving email ownership is enough to lift a lockout from failed logins.
-    await redis.delete(lockout_key(user.email))
+    # Proving email ownership is enough to lift a lockout from failed logins
+    # and from failed second-factor codes.
+    await redis.delete(lockout_key(user.email), mfa_failures_key(user))

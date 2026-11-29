@@ -1,5 +1,5 @@
-import { lazy } from "react";
-import type { ComponentType } from "react";
+import { Component, lazy } from "react";
+import type { ComponentType, ErrorInfo, ReactNode } from "react";
 
 const RELOAD_FLAG = "chunk-reload-attempted";
 
@@ -22,8 +22,15 @@ export function lazyPage<K extends string>(
       return { default: module[name] };
     } catch (error) {
       const alreadyTried = safeSession(() => sessionStorage.getItem(RELOAD_FLAG)) === "1";
-      if (!alreadyTried) {
-        safeSession(() => sessionStorage.setItem(RELOAD_FLAG, "1"));
+      // Only reload if the flag could be stored; otherwise a missing chunk with
+      // sessionStorage unavailable would reload forever.
+      const flagStored =
+        !alreadyTried &&
+        safeSession(() => {
+          sessionStorage.setItem(RELOAD_FLAG, "1");
+          return true;
+        }) === true;
+      if (flagStored) {
         window.location.reload();
         // Keep Suspense showing the fallback until the reload happens.
         return new Promise<never>(() => {});
@@ -48,4 +55,39 @@ export function PageFallback() {
       Loading…
     </p>
   );
+}
+
+/**
+ * Catches render errors (including a page chunk that still fails to load after
+ * the one automatic reload) so the app shows a way out instead of a blank page.
+ */
+export class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error("Unhandled render error", error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="p-8 text-sm text-slate-700" role="alert">
+        <p className="mb-4">Something went wrong loading this page.</p>
+        <button
+          type="button"
+          className="rounded bg-slate-800 px-4 py-2 text-white"
+          onClick={() => window.location.reload()}
+        >
+          Reload
+        </button>
+      </div>
+    );
+  }
 }

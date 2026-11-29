@@ -12,6 +12,8 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.rate_limit import limit_by_ip, limit_by_user
+from app.core import rate_limit
 from app.core.database import get_db
 from app.core.redis_client import get_redis
 from app.models.user import User
@@ -42,7 +44,11 @@ async def security_status(current_user: User = Depends(get_current_user)) -> dic
 # --------------------------------------------------------------------------- #
 # Email / phone verification                                                   #
 # --------------------------------------------------------------------------- #
-@router.post("/verify/email/send", response_model=Envelope[CodeDispatch])
+@router.post(
+    "/verify/email/send",
+    response_model=Envelope[CodeDispatch],
+    dependencies=[Depends(limit_by_user(rate_limit.CODE_SEND))],
+)
 async def send_email_verification(
     current_user: User = Depends(get_current_user),
     redis: Redis = Depends(get_redis),
@@ -50,7 +56,11 @@ async def send_email_verification(
     return ok(await verification_service.send_email_code(redis, current_user))
 
 
-@router.post("/verify/email/confirm", response_model=Envelope[SecurityStatus])
+@router.post(
+    "/verify/email/confirm",
+    response_model=Envelope[SecurityStatus],
+    dependencies=[Depends(limit_by_user(rate_limit.CODE_CONFIRM))],
+)
 async def confirm_email_verification(
     payload: VerifyCodeRequest,
     current_user: User = Depends(get_current_user),
@@ -61,7 +71,11 @@ async def confirm_email_verification(
     return ok(mfa_service.build_status(user))
 
 
-@router.post("/verify/phone/send", response_model=Envelope[CodeDispatch])
+@router.post(
+    "/verify/phone/send",
+    response_model=Envelope[CodeDispatch],
+    dependencies=[Depends(limit_by_user(rate_limit.CODE_SEND))],
+)
 async def send_phone_verification(
     payload: PhoneVerificationRequest,
     current_user: User = Depends(get_current_user),
@@ -72,7 +86,11 @@ async def send_phone_verification(
     )
 
 
-@router.post("/verify/phone/confirm", response_model=Envelope[SecurityStatus])
+@router.post(
+    "/verify/phone/confirm",
+    response_model=Envelope[SecurityStatus],
+    dependencies=[Depends(limit_by_user(rate_limit.CODE_CONFIRM))],
+)
 async def confirm_phone_verification(
     payload: VerifyCodeRequest,
     current_user: User = Depends(get_current_user),
@@ -141,7 +159,11 @@ async def regenerate_recovery_codes(
 # --------------------------------------------------------------------------- #
 # Sign-in challenge (no access token yet)                                      #
 # --------------------------------------------------------------------------- #
-@router.post("/mfa/verify", response_model=Envelope[LoginResult])
+@router.post(
+    "/mfa/verify",
+    response_model=Envelope[LoginResult],
+    dependencies=[Depends(limit_by_ip(rate_limit.MFA_VERIFY))],
+)
 async def verify_mfa_challenge(
     payload: MfaVerifyRequest,
     db: AsyncSession = Depends(get_db),
@@ -152,7 +174,11 @@ async def verify_mfa_challenge(
     )
 
 
-@router.post("/mfa/resend", response_model=Envelope[CodeDispatch])
+@router.post(
+    "/mfa/resend",
+    response_model=Envelope[CodeDispatch],
+    dependencies=[Depends(limit_by_ip(rate_limit.MFA_RESEND))],
+)
 async def resend_mfa_code(
     payload: MfaResendRequest,
     db: AsyncSession = Depends(get_db),

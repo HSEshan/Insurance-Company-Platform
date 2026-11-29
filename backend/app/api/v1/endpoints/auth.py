@@ -7,6 +7,8 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.rate_limit import limit_by_ip
+from app.core import rate_limit
 from app.core.database import get_db
 from app.core.redis_client import get_redis
 from app.models.user import User
@@ -39,7 +41,11 @@ async def register(
     return ok(result)
 
 
-@router.post("/login", response_model=Envelope[LoginResult])
+@router.post(
+    "/login",
+    response_model=Envelope[LoginResult],
+    dependencies=[Depends(limit_by_ip(rate_limit.LOGIN))],
+)
 async def login(
     payload: LoginRequest,
     db: AsyncSession = Depends(get_db),
@@ -66,7 +72,11 @@ async def logout(_: User = Depends(get_current_user)) -> dict:
     return ok({"message": "Logged out successfully."})
 
 
-@router.post("/forgot-password", response_model=Envelope[dict])
+@router.post(
+    "/forgot-password",
+    response_model=Envelope[dict],
+    dependencies=[Depends(limit_by_ip(rate_limit.FORGOT_PASSWORD))],
+)
 async def forgot_password(
     payload: ForgotPasswordRequest,
     db: AsyncSession = Depends(get_db),
@@ -76,7 +86,11 @@ async def forgot_password(
     return ok({"message": message})
 
 
-@router.post("/reset-password", response_model=Envelope[dict])
+@router.post(
+    "/reset-password",
+    response_model=Envelope[dict],
+    dependencies=[Depends(limit_by_ip(rate_limit.RESET_PASSWORD))],
+)
 async def reset_password(
     payload: ResetPasswordRequest,
     db: AsyncSession = Depends(get_db),

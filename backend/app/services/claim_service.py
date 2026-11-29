@@ -155,6 +155,7 @@ async def list_claims(
     per_page: int,
     status: ClaimStatus | None = None,
     claim_type: ClaimType | None = None,
+    customer_id: uuid.UUID | None = None,
 ) -> tuple[list[Claim], int]:
     stmt = select(Claim)
     count_stmt = select(func.count(Claim.id))
@@ -168,6 +169,10 @@ async def list_claims(
     elif actor.role == UserRole.adjuster:
         stmt = stmt.where(Claim.adjuster_id == actor.id)
         count_stmt = count_stmt.where(Claim.adjuster_id == actor.id)
+
+    if customer_id is not None:
+        stmt = stmt.where(Claim.customer_id == customer_id)
+        count_stmt = count_stmt.where(Claim.customer_id == customer_id)
 
     if status is not None:
         stmt = stmt.where(Claim.status == status)

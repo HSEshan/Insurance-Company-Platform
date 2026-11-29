@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql import ColumnElement
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.security import encrypt_pii, hash_password
+from app.models.audit import AuditLog
+from app.models.billing import Payment
+from app.models.claim import Claim
 from app.models.customer import Customer
+from app.models.document import Document
 from app.models.enums import UserRole
+from app.models.policy import Policy
+from app.models.quote import Quote
 from app.models.user import User
 from app.schemas.customer import CustomerCreate, CustomerRead, CustomerUpdate
-from app.services import verification_service
+from app.services import document_service, verification_service
 
 
 def _mask_ssn(last4: str | None) -> str | None:
@@ -119,6 +126,46 @@ async def get_customer(db: AsyncSession, customer_id: uuid.UUID) -> Customer:
     if customer is None:
         raise NotFoundError("Customer not found.", code="CUSTOMER_NOT_FOUND")
     return customer
+
+
+async def get_customer_for_actor(
+    db: AsyncSession, customer_id: uuid.UUID, actor: User
+) -> Customer:
+    """Resolve a customer for a ``/customers/{id}/...`` sub-resource read.
+
+    Customers may only address their own record. They get 403 for any other
+    id, whether or not it exists, so the route can't be used to probe ids.
+    Staff get the record or 404; per-role rules stay in each module's service.
+    """
+    if actor.role == UserRole.customer:
+        own = await db.scalar(select(Customer).where(Customer.user_id == actor.id))
+        if own is None or own.id != customer_id:
+            raise ForbiddenError("You can only view your own records.")
+        return own
+    return await get_customer(db, customer_id)
+
+
+def customer_audit_scope(customer: Customer) -> ColumnElement[bool]:
+    """Audit entries about a customer: their user record and everything they own."""
+    cid = customer.id
+
+    def entity(entity_type: str, ids) -> ColumnElement[bool]:
+        return and_(AuditLog.entity_type == entity_type, AuditLog.entity_id.in_(ids))
+
+    return or_(
+        and_(AuditLog.entity_type == "user", AuditLog.entity_id == customer.user_id),
+        and_(AuditLog.entity_type == "customer", AuditLog.entity_id == cid),
+        entity("quote", select(Quote.id).where(Quote.customer_id == cid)),
+        entity("policy", select(Policy.id).where(Policy.customer_id == cid)),
+        entity("claim", select(Claim.id).where(Claim.customer_id == cid)),
+        entity("payment", select(Payment.id).where(Payment.customer_id == cid)),
+        entity(
+            "document",
+            select(Document.id).where(
+                document_service.customer_documents_condition(cid)
+            ),
+        ),
+    )
 
 
 async def get_customer_by_user(db: AsyncSession, user_id: uuid.UUID) -> Customer:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +15,18 @@ from app.api.deps import (
     require_roles,
 )
 from app.core.database import get_db
+from app.models.enums import (
+    ClaimStatus,
+    ClaimType,
+    DocumentType,
+    PaymentStatus,
+    PaymentType,
+    PolicyStatus,
+    PolicyType,
+)
 from app.models.user import User
+from app.schemas.audit import AuditLogRead
+from app.schemas.claim import ClaimListItem
 from app.schemas.common import Envelope, Meta, ok
 from app.schemas.customer import (
     CustomerCreate,
@@ -22,7 +34,17 @@ from app.schemas.customer import (
     CustomerRead,
     CustomerUpdate,
 )
-from app.services import customer_service
+from app.schemas.document import DocumentRead
+from app.schemas.payment import PaymentRead
+from app.schemas.policy import PolicyListItem
+from app.services import (
+    audit_service,
+    claim_service,
+    customer_service,
+    document_service,
+    payment_service,
+    policy_service,
+)
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 
@@ -118,3 +140,152 @@ async def deactivate_customer(
 ) -> dict:
     await customer_service.deactivate_customer(db, customer_id)
     return ok({"message": "Customer deactivated."})
+
+
+# --------------------------------------------------------------------------- #
+# Sub-resources: /customers/{id}/policies|claims|payments|documents|audit
+#
+# Each one resolves the customer with ``get_customer_for_actor`` (a customer may
+# only address their own id; staff get 404 for an unknown id) and then reuses
+# the owning module's list service with the caller as actor, so per-role rules
+# stay where they already live: adjusters only see claims assigned to them and
+# cannot read payments; audit history is Manager+ as for ``/audit``.
+# --------------------------------------------------------------------------- #
+@router.get(
+    "/{customer_id}/policies", response_model=Envelope[list[PolicyListItem]]
+)
+async def list_customer_policies(
+    customer_id: uuid.UUID,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    status_filter: PolicyStatus | None = Query(None, alias="status"),
+    policy_type: PolicyType | None = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    customer = await customer_service.get_customer_for_actor(
+        db, customer_id, current_user
+    )
+    policies, total = await policy_service.list_policies(
+        db,
+        current_user,
+        page=page,
+        per_page=per_page,
+        status=status_filter,
+        policy_type=policy_type,
+        customer_id=customer.id,
+    )
+    return ok(
+        [policy_service.to_list_item(p) for p in policies],
+        meta=Meta(page=page, per_page=per_page, total=total),
+    )
+
+
+@router.get("/{customer_id}/claims", response_model=Envelope[list[ClaimListItem]])
+async def list_customer_claims(
+    customer_id: uuid.UUID,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    status_filter: ClaimStatus | None = Query(None, alias="status"),
+    claim_type: ClaimType | None = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    customer = await customer_service.get_customer_for_actor(
+        db, customer_id, current_user
+    )
+    claims, total = await claim_service.list_claims(
+        db,
+        current_user,
+        page=page,
+        per_page=per_page,
+        status=status_filter,
+        claim_type=claim_type,
+        customer_id=customer.id,
+    )
+    return ok(
+        [claim_service.to_list_item(c) for c in claims],
+        meta=Meta(page=page, per_page=per_page, total=total),
+    )
+
+
+@router.get("/{customer_id}/payments", response_model=Envelope[list[PaymentRead]])
+async def list_customer_payments(
+    customer_id: uuid.UUID,
+    payment_type: PaymentType | None = Query(None),
+    payment_status: PaymentStatus | None = Query(None, alias="status"),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await payment_service.assert_can_view_payments(db, current_user)
+    customer = await customer_service.get_customer_for_actor(
+        db, customer_id, current_user
+    )
+    payments, total = await payment_service.list_payments(
+        db,
+        current_user,
+        customer_id=customer.id,
+        payment_type=payment_type,
+        status=payment_status,
+        limit=per_page,
+        offset=(page - 1) * per_page,
+    )
+    return ok(payments, meta=Meta(page=page, per_page=per_page, total=total))
+
+
+@router.get(
+    "/{customer_id}/documents", response_model=Envelope[list[DocumentRead]]
+)
+async def list_customer_documents(
+    customer_id: uuid.UUID,
+    document_type: DocumentType | None = Query(None),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Documents on the customer and on their quotes, policies, and claims."""
+    customer = await customer_service.get_customer_for_actor(
+        db, customer_id, current_user
+    )
+    documents, total = await document_service.list_customer_documents(
+        db,
+        current_user,
+        customer.id,
+        document_type=document_type,
+        page=page,
+        per_page=per_page,
+    )
+    return ok(
+        [DocumentRead.model_validate(d) for d in documents],
+        meta=Meta(page=page, per_page=per_page, total=total),
+    )
+
+
+@router.get("/{customer_id}/audit", response_model=Envelope[list[AuditLogRead]])
+async def list_customer_audit(
+    customer_id: uuid.UUID,
+    action: str | None = Query(None, description="Exact verb or prefix, e.g. claim."),
+    date_from: datetime | None = Query(None),
+    date_to: datetime | None = Query(None),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Audit entries for the customer's user record and everything they own."""
+    customer = await customer_service.get_customer_for_actor(
+        db, customer_id, current_user
+    )
+    items, total = await audit_service.list_logs(
+        db,
+        action=action,
+        date_from=date_from,
+        date_to=date_to,
+        page=page,
+        per_page=per_page,
+        scope=customer_service.customer_audit_scope(customer),
+    )
+    return ok(items, meta=Meta(page=page, per_page=per_page, total=total))

@@ -263,6 +263,7 @@ async def list_payments(
     actor: User,
     *,
     policy_id: uuid.UUID | None = None,
+    customer_id: uuid.UUID | None = None,
     payment_type: PaymentType | None = None,
     status: PaymentStatus | None = None,
     limit: int = 50,
@@ -279,12 +280,15 @@ async def list_payments(
 
     if actor.role == UserRole.customer:
         # Scope to the caller's own ledger rather than filtering in the UI.
-        customer_id = await _customer_id_for(db, actor)
-        if customer_id is None:
+        own_customer_id = await _customer_id_for(db, actor)
+        if own_customer_id is None:
             return [], 0
+        stmt = stmt.where(Payment.customer_id == own_customer_id)
+        count_stmt = count_stmt.where(Payment.customer_id == own_customer_id)
+
+    if customer_id is not None:
         stmt = stmt.where(Payment.customer_id == customer_id)
         count_stmt = count_stmt.where(Payment.customer_id == customer_id)
-
     if policy_id is not None:
         stmt = stmt.where(PremiumSchedule.policy_id == policy_id)
         count_stmt = count_stmt.where(PremiumSchedule.policy_id == policy_id)

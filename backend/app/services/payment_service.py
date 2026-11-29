@@ -7,7 +7,9 @@ owns authorization, validation, and persistence.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,7 @@ from app.models.claim import Claim
 from app.models.customer import Customer
 from app.models.enums import (
     NotificationType,
+    PaymentMethod,
     PaymentStatus,
     PaymentType,
     PremiumScheduleStatus,
@@ -311,3 +314,133 @@ async def get_payment_read(
     if row is None:
         raise NotFoundError("Payment not found.", code="PAYMENT_NOT_FOUND")
     return _to_read(row)
+
+
+# --------------------------------------------------------------------------- #
+# Simulated settlement (specs §9 ``process_payment``)
+# --------------------------------------------------------------------------- #
+# Electronic payments are simulated end to end. To keep demos and tests
+# predictable the processor is deterministic rather than random: an ACH or card
+# amount ending in 13 cents is declined, the classic "test decline" convention.
+# Paper and manual instruments (check, wire, cash) were already verified by the
+# agent who keyed them in, so they always settle.
+_ELECTRONIC_METHODS: frozenset[PaymentMethod] = frozenset(
+    {PaymentMethod.ach, PaymentMethod.credit_card}
+)
+_DECLINE_CENTS = Decimal("0.13")
+
+
+@dataclass(frozen=True)
+class SettlementDecision:
+    status: PaymentStatus
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class SettlementResult:
+    payment_id: uuid.UUID
+    outcome: str  # "completed", "failed", "skipped" or "not_found"
+    status: PaymentStatus | None
+    notification_id: uuid.UUID | None = None
+
+
+def simulate_settlement(
+    method: PaymentMethod | None, amount: Decimal
+) -> SettlementDecision:
+    """Decide how the simulated processor answers. Pure, so it is unit-testable."""
+    if method in _ELECTRONIC_METHODS and amount % 1 == _DECLINE_CENTS:
+        label = method.value.replace("_", " ") if method else "payment"
+        return SettlementDecision(
+            PaymentStatus.failed, f"Simulated {label} decline (test amount)."
+        )
+    return SettlementDecision(PaymentStatus.completed)
+
+
+async def settle_payment(db: AsyncSession, payment_id: uuid.UUID) -> SettlementResult:
+    """Move one ``pending`` payment to ``completed`` or ``failed``.
+
+    Idempotent: the row is locked, and anything no longer ``pending`` (already
+    settled, voided, refunded, or settled by a concurrent run) is left alone, so
+    a retried or duplicated task never double-posts or double-notifies. Commits
+    on success; the caller queues the email for ``notification_id`` afterwards.
+    """
+    payment = await db.scalar(
+        select(Payment).where(Payment.id == payment_id).with_for_update()
+    )
+    if payment is None:
+        return SettlementResult(payment_id, "not_found", None)
+    if payment.status != PaymentStatus.pending:
+        return SettlementResult(payment_id, "skipped", payment.status)
+
+    decision = simulate_settlement(payment.method, payment.amount)
+    payment.status = decision.status
+    payment.processed_at = datetime.now(UTC)
+    if not payment.reference_number and payment.method is not None:
+        payment.reference_number = billing.build_reference_number(payment.method)
+    if decision.reason:
+        payment.notes = (
+            f"{payment.notes + ' | ' if payment.notes else ''}{decision.reason}"
+        )
+
+    if payment.schedule_id:
+        # Only completed money counts toward the installment, but re-deriving
+        # either way keeps the schedule honest (specs §6.7).
+        schedule = await get_schedule(db, payment.schedule_id)
+        await db.flush()
+        await _refresh_schedule_status(db, schedule)
+
+    succeeded = decision.status == PaymentStatus.completed
+    await audit_service.record(
+        db,
+        action="payment.settled" if succeeded else "payment.failed",
+        entity_type="payment",
+        entity_id=payment.id,
+        old_value={"status": PaymentStatus.pending.value},
+        new_value={
+            "status": decision.status.value,
+            "reference_number": payment.reference_number,
+            "reason": decision.reason,
+        },
+    )
+
+    amount = f"${payment.amount:,.2f}"
+    if payment.payment_type == PaymentType.claim_payout:
+        notif_type = NotificationType.claim_status_changed
+        title = "Claim payout sent" if succeeded else "Claim payout could not be sent"
+        body = (
+            f"Your claim payout of {amount} was disbursed "
+            f"(reference {payment.reference_number})."
+            if succeeded
+            else f"Your claim payout of {amount} could not be disbursed. "
+            "Our team will follow up."
+        )
+    elif succeeded:
+        notif_type = NotificationType.payment_received
+        title = "Payment received"
+        body = (
+            f"Your payment of {amount} has been processed "
+            f"(reference {payment.reference_number})."
+        )
+    else:
+        notif_type = NotificationType.payment_due
+        title = "Payment could not be processed"
+        body = (
+            f"Your payment of {amount} was declined. "
+            "Please try again or use another payment method."
+        )
+    notif = await notification_service.notify_customer(
+        db,
+        payment.customer_id,
+        notification_type=notif_type,
+        title=title,
+        body=body,
+        related_entity_type="payment",
+        related_entity_id=payment.id,
+    )
+    await db.commit()
+    return SettlementResult(
+        payment.id,
+        decision.status.value,
+        decision.status,
+        notif.id if notif else None,
+    )

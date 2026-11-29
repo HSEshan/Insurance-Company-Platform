@@ -208,7 +208,10 @@ async def confirm_totp_setup(
     db: AsyncSession, redis: Redis, user: User, code: str
 ) -> RecoveryCodesResult:
     _require_unlocked(user)
-    secret = decrypt_pii(await redis.get(_pending_key(user)))
+    pending = await redis.get(_pending_key(user))
+    if isinstance(pending, bytes):
+        pending = pending.decode()
+    secret = decrypt_pii(pending)
     if not secret:
         raise AppError(
             "Authenticator setup expired. Start again.",

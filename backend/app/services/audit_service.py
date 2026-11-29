@@ -13,7 +13,7 @@ import io
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,6 +105,15 @@ async def record(
     else:
         await db.flush()
     return entry
+
+
+class _AuditFilters(TypedDict):
+    entity_type: str | None
+    entity_id: uuid.UUID | None
+    actor_id: uuid.UUID | None
+    action: str | None
+    date_from: datetime | None
+    date_to: datetime | None
 
 
 def _filters(
@@ -200,7 +209,7 @@ async def list_logs(
     page: int = 1,
     per_page: int = 50,
 ) -> tuple[list[AuditLogRead], int]:
-    filters = dict(
+    filters = _AuditFilters(
         entity_type=entity_type,
         entity_id=entity_id,
         actor_id=actor_id,

@@ -228,24 +228,24 @@ async def update_quote(
     if quote.policy_type == PolicyType.auto and (
         payload.auto_rating is not None or payload.auto_details is not None
     ):
-        rating = payload.auto_rating or AutoRatingInput.model_validate(quote.rating_inputs)
+        auto_input = payload.auto_rating or AutoRatingInput.model_validate(quote.rating_inputs)
         if payload.auto_details is not None:
             quote.policy_details = payload.auto_details.model_dump(mode="json")
-        _apply_rating(quote, PolicyType.auto, rating)
+        _apply_rating(quote, PolicyType.auto, auto_input)
     elif quote.policy_type == PolicyType.home and (
         payload.home_rating is not None or payload.home_details is not None
     ):
-        rating = payload.home_rating or HomeRatingInput.model_validate(quote.rating_inputs)
+        home_input = payload.home_rating or HomeRatingInput.model_validate(quote.rating_inputs)
         if payload.home_details is not None:
             quote.policy_details = payload.home_details.model_dump(mode="json")
-        _apply_rating(quote, PolicyType.home, rating)
+        _apply_rating(quote, PolicyType.home, home_input)
     elif quote.policy_type == PolicyType.life and (
         payload.life_rating is not None or payload.life_details is not None
     ):
-        rating = payload.life_rating or LifeRatingInput.model_validate(quote.rating_inputs)
+        life_input = payload.life_rating or LifeRatingInput.model_validate(quote.rating_inputs)
         if payload.life_details is not None:
             quote.policy_details = payload.life_details.model_dump(mode="json")
-        _apply_rating(quote, PolicyType.life, rating)
+        _apply_rating(quote, PolicyType.life, life_input)
 
     await db.commit()
     await db.refresh(quote)

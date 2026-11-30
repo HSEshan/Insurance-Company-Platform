@@ -144,6 +144,29 @@ def generate_claim_decision_letter(
     return _run(_job)
 
 
+@celery_app.task(name="app.workers.tasks.process_payment")
+def process_payment(payment_id: str) -> dict[str, str | None]:
+    """Simulate ACH/card settlement for one ``pending`` payment (specs §9).
+
+    Safe to retry or run twice: payments that are no longer pending are skipped.
+    Not yet enqueued anywhere — payments are still recorded as ``completed``
+    at the API — so this is ready for when recording switches to ``pending``.
+    """
+    from app.services import notification_service, payment_service
+
+    result = _run(
+        lambda: _with_session(payment_service.settle_payment, uuid.UUID(payment_id))
+    )
+    if result.notification_id:
+        notification_service.queue_email(result.notification_id)
+    logger.info("Payment %s settlement: %s", payment_id, result.outcome)
+    return {
+        "payment_id": payment_id,
+        "outcome": result.outcome,
+        "status": result.status.value if result.status else None,
+    }
+
+
 def enqueue(task, *args, description: str, **kwargs) -> None:
     """Send a task to the broker; fall back to running it inline if Redis is down.
 

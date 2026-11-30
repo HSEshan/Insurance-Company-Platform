@@ -7,12 +7,13 @@ from datetime import date
 from pydantic import BaseModel, EmailStr, Field
 
 from app.schemas.mfa import MfaChallenge
+from app.schemas.password import NewPassword
 from app.schemas.user import UserRead
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     phone: str | None = Field(default=None, max_length=20)
@@ -56,4 +57,4 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: NewPassword

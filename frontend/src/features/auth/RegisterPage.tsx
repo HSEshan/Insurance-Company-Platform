@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Link, useNavigate } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
+import { PASSWORD_TOO_LONG_MESSAGE, fitsPasswordByteLimit } from "../../lib/password";
 import { useAuthStore } from "../../stores/authStore";
 import { Alert, Button, Field, Input } from "../../components/ui";
 import type { AuthResult, Envelope } from "../../types";
@@ -15,7 +16,10 @@ const schema = z.object({
   email: z.email("Enter a valid email address."),
   phone: z.string().max(20).optional().or(z.literal("")),
   date_of_birth: z.string().min(1, "Date of birth is required."),
-  password: z.string().min(8, "Password must be at least 8 characters."),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .refine(fitsPasswordByteLimit, PASSWORD_TOO_LONG_MESSAGE),
 });
 
 type FormValues = z.infer<typeof schema>;

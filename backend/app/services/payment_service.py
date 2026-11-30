@@ -83,6 +83,21 @@ async def assert_payment_access(db: AsyncSession, payment: Payment, actor: User)
         raise ForbiddenError("You do not have access to this payment.")
 
 
+async def get_receipt_payment(
+    db: AsyncSession, payment_id: uuid.UUID, actor: User
+) -> Payment:
+    """Load a payment for its receipt: same access as viewing it, completed only."""
+    payment = await get_payment(db, payment_id)
+    await assert_payment_access(db, payment, actor)
+    if payment.status != PaymentStatus.completed:
+        raise AppError(
+            "A receipt is only available for completed payments.",
+            code="PAYMENT_NOT_COMPLETED",
+            status_code=409,
+        )
+    return payment
+
+
 # --------------------------------------------------------------------------- #
 # Commands
 # --------------------------------------------------------------------------- #

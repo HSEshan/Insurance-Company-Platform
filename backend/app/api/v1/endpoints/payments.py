@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import MANAGER_AND_UP, get_current_user, require_roles
 from app.core.database import get_db
+from app.core.storage import content_disposition
 from app.models.enums import PaymentStatus, PaymentType
 from app.models.user import User
 from app.schemas.common import Envelope, Meta, ok
 from app.schemas.payment import PaymentCreate, PaymentRead, PaymentVoid
-from app.services import payment_service
+from app.services import payment_service, pdf_service
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -63,6 +64,31 @@ async def get_payment(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return ok(await payment_service.get_payment_read(db, payment_id, current_user))
+
+
+@router.get(
+    "/{payment_id}/receipt",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def download_receipt(
+    payment_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """PDF receipt for a completed payment (specs §6.6), rendered on demand."""
+    payment = await payment_service.get_receipt_payment(db, payment_id, current_user)
+    content = await pdf_service.render_receipt(db, payment)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": content_disposition(
+                pdf_service.receipt_file_name(payment)
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/{payment_id}/void", response_model=Envelope[PaymentRead])

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api";
-import { Badge, Card, Select } from "../../components/ui";
+import { Alert, Badge, Card, Select } from "../../components/ui";
 import type {
   Envelope,
   Meta,
@@ -11,6 +11,7 @@ import type {
   PaymentType,
 } from "../../types";
 import { formatMoney } from "../../types";
+import { ReceiptButton } from "./ReceiptButton";
 
 const PER_PAGE = 20;
 
@@ -27,6 +28,7 @@ export function PaymentsPage() {
   const [page, setPage] = useState(1);
   const [type, setType] = useState<PaymentType | "">("");
   const [status, setStatus] = useState<PaymentStatus | "">("");
+  const [error, setError] = useState<string | null>(null);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["payments", { page, type, status }],
@@ -87,6 +89,8 @@ export function PaymentsPage() {
         </Select>
       </div>
 
+      {error && <Alert message={error} />}
+
       <Card className="p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -98,26 +102,27 @@ export function PaymentsPage() {
               <th className="px-6 py-3">Customer</th>
               <th className="px-6 py-3">Amount</th>
               <th className="px-6 py-3">Status</th>
+              <th className="px-6 py-3" />
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={7} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={8} className="px-6 py-8 text-center text-slate-400">
                   Loading payments…
                 </td>
               </tr>
             )}
             {isError && (
               <tr>
-                <td colSpan={7} className="px-6 py-8 text-center text-red-500">
+                <td colSpan={8} className="px-6 py-8 text-center text-red-500">
                   Failed to load payments.
                 </td>
               </tr>
             )}
             {data && data.items.length === 0 && !isLoading && (
               <tr>
-                <td colSpan={7} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={8} className="px-6 py-8 text-center text-slate-400">
                   No payments found.
                 </td>
               </tr>
@@ -144,6 +149,9 @@ export function PaymentsPage() {
                 </td>
                 <td className="px-6 py-3">
                   <Badge value={p.status} />
+                </td>
+                <td className="px-6 py-3 text-right">
+                  <ReceiptButton payment={p} onError={setError} />
                 </td>
               </tr>
             ))}

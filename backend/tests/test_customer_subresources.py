@@ -9,6 +9,7 @@ checked separately by compiling the statements they build.
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Any
 
 import pytest
@@ -32,7 +33,7 @@ from tests.test_mfa import make_user
 
 PREFIX = "/api/v1/customers"
 LISTS = ("policies", "claims", "payments", "documents")
-STAFF = (UserRole.agent, UserRole.adjuster, UserRole.manager, UserRole.super_admin)
+AGENT_AND_UP = (UserRole.agent, UserRole.manager, UserRole.super_admin)
 
 
 class FakeSession:
@@ -164,7 +165,7 @@ def test_customer_cannot_read_own_audit_history(client, calls) -> None:
 # --------------------------------------------------------------------------- #
 # Staff                                                                        #
 # --------------------------------------------------------------------------- #
-@pytest.mark.parametrize("role", STAFF)
+@pytest.mark.parametrize("role", AGENT_AND_UP)
 @pytest.mark.parametrize("resource", ("policies", "claims", "documents"))
 def test_staff_read_customer_lists(client, calls, role, resource) -> None:
     target = _customer()
@@ -174,9 +175,35 @@ def test_staff_read_customer_lists(client, calls, role, resource) -> None:
     response = client.get(f"{PREFIX}/{target.id}/{resource}")
 
     assert response.status_code == 200, response.text
-    # The caller is passed through, so module rules (e.g. an adjuster seeing
-    # only assigned claims) still apply inside the service.
+    # The caller is passed through, so module rules still apply in the service.
     assert calls[resource]["args"][0] is user
+
+
+@pytest.mark.parametrize("resource", (*LISTS, "audit"))
+@pytest.mark.parametrize("exists", [True, False])
+def test_adjuster_is_forbidden_on_customer_sub_resources(
+    client, calls, resource, exists
+) -> None:
+    # Spec min role is Agent. Adjusters would otherwise see quote document
+    # metadata and could tell real customer ids (200) from unknown ones (404).
+    target = _customer()
+    _as(make_user(role=UserRole.adjuster), target if exists else None)
+
+    response = client.get(f"{PREFIX}/{target.id}/{resource}")
+
+    assert response.status_code == 403
+    assert calls == {}
+
+
+@pytest.mark.parametrize("resource", (*LISTS, "audit"))
+def test_page_is_bounded(client, calls, resource) -> None:
+    target = _customer()
+    _as(make_user(role=UserRole.manager), target)
+
+    response = client.get(f"{PREFIX}/{target.id}/{resource}", params={"page": 10_001})
+
+    assert response.status_code == 422
+    assert calls == {}
 
 
 @pytest.mark.parametrize(
@@ -279,5 +306,86 @@ def test_customer_audit_scope_includes_user_and_owned_records() -> None:
     scope = _sql(customer_service.customer_audit_scope(customer))
 
     assert f"audit_logs.entity_id = '{customer.user_id}'" in scope
-    for entity in ("user", "customer", "quote", "policy", "claim", "payment", "document"):
+    for entity in (
+        "user",
+        "customer",
+        "quote",
+        "policy",
+        "endorsement",
+        "premium_schedule",
+        "claim",
+        "payment",
+        "document",
+    ):
         assert f"audit_logs.entity_type = '{entity}'" in scope
+
+
+class _AuditSession:
+    """Accepts the writes ``create_customer``/``update_customer`` make."""
+
+    def __init__(self) -> None:
+        self.added: list[Any] = []
+
+    async def scalar(self, statement):
+        return None
+
+    def add(self, obj) -> None:
+        self.added.append(obj)
+
+    async def flush(self) -> None:
+        for obj in self.added:
+            if getattr(obj, "customer", None) is not None and obj.customer.id is None:
+                obj.customer.id = uuid.uuid4()
+
+    async def commit(self) -> None:
+        return None
+
+
+async def test_customer_create_and_update_are_audited_without_values(
+    monkeypatch,
+) -> None:
+    from app.schemas.customer import CustomerCreate, CustomerUpdate
+
+    recorded: list[dict] = []
+
+    async def _record(db, **kwargs):
+        recorded.append(kwargs)
+
+    existing = _customer()
+
+    async def _get(db, customer_id):
+        return existing
+
+    monkeypatch.setattr(audit_service, "record", _record)
+    monkeypatch.setattr(customer_service, "get_customer", _get)
+    agent = make_user(role=UserRole.agent)
+    db = _AuditSession()
+
+    await customer_service.create_customer(
+        db,
+        CustomerCreate(
+            email="new.customer@example.com",
+            password="Sup3rSecret!",
+            first_name="New",
+            last_name="Customer",
+            date_of_birth=date(1990, 1, 1),
+            ssn="123456789",
+        ),
+        actor=agent,
+    )
+    await customer_service.update_customer(
+        db, existing.id, CustomerUpdate(city="Springfield"), actor=agent
+    )
+
+    created, updated = recorded
+    assert created["action"] == "customer.created"
+    assert created["entity_type"] == "customer" and created["actor"] is agent
+    assert "ssn" in created["new_value"]["fields"]
+    assert "123456789" not in repr(created) and "Sup3rSecret!" not in repr(created)
+    assert updated == {
+        "action": "customer.updated",
+        "entity_type": "customer",
+        "entity_id": existing.id,
+        "actor": agent,
+        "new_value": {"fields": ["city"]},
+    }

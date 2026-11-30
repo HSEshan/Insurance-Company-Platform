@@ -12,16 +12,16 @@ from sqlalchemy.sql import ColumnElement
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.security import encrypt_pii, hash_password
 from app.models.audit import AuditLog
-from app.models.billing import Payment
+from app.models.billing import Payment, PremiumSchedule
 from app.models.claim import Claim
 from app.models.customer import Customer
 from app.models.document import Document
 from app.models.enums import UserRole
-from app.models.policy import Policy
+from app.models.policy import Endorsement, Policy
 from app.models.quote import Quote
 from app.models.user import User
 from app.schemas.customer import CustomerCreate, CustomerRead, CustomerUpdate
-from app.services import document_service, verification_service
+from app.services import audit_service, document_service, verification_service
 
 
 def _mask_ssn(last4: str | None) -> str | None:
@@ -55,7 +55,9 @@ def to_read(customer: Customer) -> CustomerRead:
     )
 
 
-async def create_customer(db: AsyncSession, payload: CustomerCreate) -> Customer:
+async def create_customer(
+    db: AsyncSession, payload: CustomerCreate, *, actor: User | None = None
+) -> Customer:
     existing = await db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         raise ConflictError(
@@ -86,6 +88,16 @@ async def create_customer(db: AsyncSession, payload: CustomerCreate) -> Customer
     )
     user.customer = customer
     db.add(user)
+    await db.flush()
+    # Field names only: the payload carries PII (SSN, DL number, DOB).
+    await audit_service.record(
+        db,
+        action="customer.created",
+        entity_type="customer",
+        entity_id=customer.id,
+        actor=actor,
+        new_value={"fields": sorted(payload.model_dump(exclude_unset=True))},
+    )
     await db.commit()
 
     return await get_customer(db, customer.id)
@@ -148,6 +160,7 @@ async def get_customer_for_actor(
 def customer_audit_scope(customer: Customer) -> ColumnElement[bool]:
     """Audit entries about a customer: their user record and everything they own."""
     cid = customer.id
+    policy_ids = select(Policy.id).where(Policy.customer_id == cid)
 
     def entity(entity_type: str, ids) -> ColumnElement[bool]:
         return and_(AuditLog.entity_type == entity_type, AuditLog.entity_id.in_(ids))
@@ -156,7 +169,15 @@ def customer_audit_scope(customer: Customer) -> ColumnElement[bool]:
         and_(AuditLog.entity_type == "user", AuditLog.entity_id == customer.user_id),
         and_(AuditLog.entity_type == "customer", AuditLog.entity_id == cid),
         entity("quote", select(Quote.id).where(Quote.customer_id == cid)),
-        entity("policy", select(Policy.id).where(Policy.customer_id == cid)),
+        entity("policy", policy_ids),
+        entity(
+            "endorsement",
+            select(Endorsement.id).where(Endorsement.policy_id.in_(policy_ids)),
+        ),
+        entity(
+            "premium_schedule",
+            select(PremiumSchedule.id).where(PremiumSchedule.policy_id.in_(policy_ids)),
+        ),
         entity("claim", select(Claim.id).where(Claim.customer_id == cid)),
         entity("payment", select(Payment.id).where(Payment.customer_id == cid)),
         entity(
@@ -180,7 +201,11 @@ async def get_customer_by_user(db: AsyncSession, user_id: uuid.UUID) -> Customer
 
 
 async def update_customer(
-    db: AsyncSession, customer_id: uuid.UUID, payload: CustomerUpdate
+    db: AsyncSession,
+    customer_id: uuid.UUID,
+    payload: CustomerUpdate,
+    *,
+    actor: User | None = None,
 ) -> Customer:
     customer = await get_customer(db, customer_id)
 
@@ -191,6 +216,17 @@ async def update_customer(
     if phone is not None and customer.user is not None:
         verification_service.apply_phone_change(customer.user, phone)
 
+    changed = sorted(payload.model_dump(exclude_unset=True))
+    if changed:
+        # Field names only, never values (address, DL number, DOB are PII).
+        await audit_service.record(
+            db,
+            action="customer.updated",
+            entity_type="customer",
+            entity_id=customer.id,
+            actor=actor,
+            new_value={"fields": changed},
+        )
     await db.commit()
     return await get_customer(db, customer_id)
 

@@ -23,6 +23,7 @@ from app.models.enums import (
     PaymentType,
     PolicyStatus,
     PolicyType,
+    UserRole,
 )
 from app.models.user import User
 from app.schemas.audit import AuditLogRead
@@ -48,6 +49,14 @@ from app.services import (
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 
+# specs.md §7: the customer sub-resource lists are "min role Agent". Customers
+# keep access to their own id (enforced by ``get_customer_for_actor``).
+# Adjusters are left out: they work claims through ``/claims`` (assigned only)
+# and must not see quote documents or probe customer ids from here.
+CUSTOMER_OR_AGENT_AND_UP = (UserRole.customer, *AGENT_AND_UP)
+# Upper bound on ``page`` so a huge value can't become a huge OFFSET.
+MAX_PAGE = 10_000
+
 
 @router.get("/me", response_model=Envelope[CustomerRead])
 async def get_my_profile(
@@ -65,7 +74,9 @@ async def update_my_profile(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     customer = await customer_service.get_customer_by_user(db, current_user.id)
-    updated = await customer_service.update_customer(db, customer.id, payload)
+    updated = await customer_service.update_customer(
+        db, customer.id, payload, actor=current_user
+    )
     return ok(customer_service.to_read(updated))
 
 
@@ -104,10 +115,10 @@ async def list_customers(
 )
 async def create_customer(
     payload: CustomerCreate,
-    _: User = Depends(require_roles(*AGENT_AND_UP)),
+    current_user: User = Depends(require_roles(*AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    customer = await customer_service.create_customer(db, payload)
+    customer = await customer_service.create_customer(db, payload, actor=current_user)
     return ok(customer_service.to_read(customer))
 
 
@@ -125,10 +136,12 @@ async def get_customer(
 async def update_customer(
     customer_id: uuid.UUID,
     payload: CustomerUpdate,
-    _: User = Depends(require_roles(*AGENT_AND_UP)),
+    current_user: User = Depends(require_roles(*AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    customer = await customer_service.update_customer(db, customer_id, payload)
+    customer = await customer_service.update_customer(
+        db, customer_id, payload, actor=current_user
+    )
     return ok(customer_service.to_read(customer))
 
 
@@ -148,19 +161,20 @@ async def deactivate_customer(
 # Each one resolves the customer with ``get_customer_for_actor`` (a customer may
 # only address their own id; staff get 404 for an unknown id) and then reuses
 # the owning module's list service with the caller as actor, so per-role rules
-# stay where they already live: adjusters only see claims assigned to them and
-# cannot read payments; audit history is Manager+ as for ``/audit``.
+# stay where they already live. Policies/claims/documents are customer (own) or
+# Agent+; payments use the payment module's gate (no adjusters); audit history
+# is Manager+ as for ``/audit``.
 # --------------------------------------------------------------------------- #
 @router.get(
     "/{customer_id}/policies", response_model=Envelope[list[PolicyListItem]]
 )
 async def list_customer_policies(
     customer_id: uuid.UUID,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     status_filter: PolicyStatus | None = Query(None, alias="status"),
     policy_type: PolicyType | None = Query(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(*CUSTOMER_OR_AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     customer = await customer_service.get_customer_for_actor(
@@ -184,11 +198,11 @@ async def list_customer_policies(
 @router.get("/{customer_id}/claims", response_model=Envelope[list[ClaimListItem]])
 async def list_customer_claims(
     customer_id: uuid.UUID,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     status_filter: ClaimStatus | None = Query(None, alias="status"),
     claim_type: ClaimType | None = Query(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(*CUSTOMER_OR_AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     customer = await customer_service.get_customer_for_actor(
@@ -214,7 +228,7 @@ async def list_customer_payments(
     customer_id: uuid.UUID,
     payment_type: PaymentType | None = Query(None),
     payment_status: PaymentStatus | None = Query(None, alias="status"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -241,9 +255,9 @@ async def list_customer_payments(
 async def list_customer_documents(
     customer_id: uuid.UUID,
     document_type: DocumentType | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(50, ge=1, le=200),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(*CUSTOMER_OR_AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Documents on the customer and on their quotes, policies, and claims."""
@@ -270,7 +284,7 @@ async def list_customer_audit(
     action: str | None = Query(None, description="Exact verb or prefix, e.g. claim."),
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(50, ge=1, le=200),
     current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),

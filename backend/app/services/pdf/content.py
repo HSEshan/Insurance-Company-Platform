@@ -54,3 +54,21 @@ class DecisionLetterData:
     approved_amount: Decimal | None = None
     reason: str | None = None
     adjuster_name: str | None = None
+
+
+@dataclass(frozen=True)
+class ReceiptData:
+    """Everything printed on a payment receipt (or claim payout confirmation)."""
+
+    receipt_number: str
+    payment_type: str  # "premium", "claim_payout", "refund" or "fee"
+    amount: Decimal
+    currency: str
+    method: str | None
+    status: str
+    paid_on: date
+    party: PartyDetails
+    policy_number: str | None = None
+    claim_number: str | None = None
+    installment_due_date: date | None = None
+    installment_amount: Decimal | None = None

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ForbiddenError, NotFoundError
@@ -174,10 +175,14 @@ async def mark_read(
 
 
 async def mark_all_read(db: AsyncSession, actor: User) -> int:
-    result = await db.execute(
-        update(Notification)
-        .where(Notification.user_id == actor.id, Notification.is_read.is_(False))
-        .values(is_read=True)
+    # An UPDATE always yields a CursorResult, which is what carries rowcount.
+    result = cast(
+        CursorResult[Any],
+        await db.execute(
+            update(Notification)
+            .where(Notification.user_id == actor.id, Notification.is_read.is_(False))
+            .values(is_read=True)
+        ),
     )
     await db.commit()
     return int(result.rowcount or 0)

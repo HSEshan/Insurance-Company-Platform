@@ -277,3 +277,32 @@ def test_payout_receipt_reads_claim_context(client) -> None:
     assert "Claim Payout Confirmation" in text
     assert "CLM-2026-900004" in text
     assert "HOME-2026-900001" in text
+
+
+def test_receipt_date_is_the_utc_date_and_says_so() -> None:
+    from datetime import timedelta, timezone
+
+    from app.services.pdf_service import _utc_date
+
+    # 8 pm US Eastern on Nov 29 is already Nov 30 in UTC; the receipt prints the
+    # UTC date and labels it, since no business timezone is configured.
+    eastern = timezone(timedelta(hours=-5))
+    assert _utc_date(datetime(2026, 11, 29, 20, 0, tzinfo=eastern)) == date(2026, 11, 30)
+    assert _utc_date(datetime(2026, 11, 30, 1, 0)) == date(2026, 11, 30)
+    assert isinstance(_utc_date(None), date)
+
+    pdf = render_payment_receipt(
+        ReceiptData(
+            receipt_number="ACH-20261130-ABC123",
+            payment_type="premium",
+            amount=Decimal("107.04"),
+            currency="USD",
+            method="ach",
+            status="completed",
+            paid_on=date(2026, 11, 30),
+            party=PartyDetails(name="Dana Whitfield"),
+        )
+    )
+    text = extract_text(pdf)
+    assert "Date processed (UTC)" in text
+    assert "2026-11-30 (UTC)" in text

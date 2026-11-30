@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, getErrorMessage } from "../../lib/api";
+import { saveBlob } from "../../lib/download";
 import { Button } from "../../components/ui";
 import type { Payment } from "../../types";
 
@@ -8,12 +9,7 @@ export async function downloadReceipt(payment: Pick<Payment, "id" | "reference_n
   const res = await api.get(`/payments/${payment.id}/receipt`, {
     responseType: "blob",
   });
-  const url = URL.createObjectURL(res.data as Blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `receipt-${payment.reference_number ?? payment.id}.pdf`;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  saveBlob(res.data as Blob, `receipt-${payment.reference_number ?? payment.id}.pdf`);
 }
 
 interface ReceiptButtonProps {

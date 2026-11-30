@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
+from anyio import to_thread
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -190,7 +191,8 @@ async def generate_policy_declaration(
 ) -> Document:
     """Render and file the declaration page for a bound policy."""
     data = await build_declaration_data(db, policy)
-    content = render_policy_declaration(data)
+    # reportlab is synchronous and CPU-bound; keep it off the event loop.
+    content = await to_thread.run_sync(render_policy_declaration, data)
     return await document_service.store_generated_document(
         db,
         owner_type=DocumentOwnerType.policy,
@@ -258,7 +260,7 @@ async def generate_claim_decision_letter(
 ) -> Document:
     """Render and file an approval or rejection letter for a claim."""
     data = await build_decision_letter_data(db, claim, decision=decision)
-    content = render_claim_decision_letter(data)
+    content = await to_thread.run_sync(render_claim_decision_letter, data)
     return await document_service.store_generated_document(
         db,
         owner_type=DocumentOwnerType.claim,
@@ -303,13 +305,26 @@ async def build_receipt_data(db: AsyncSession, payment: Payment) -> ReceiptData:
         currency=payment.currency or "USD",
         method=str(payment.method) if payment.method else None,
         status=str(payment.status),
-        paid_on=paid_at.date() if paid_at else date.today(),
+        paid_on=_utc_date(paid_at),
         party=await _party_for_customer(db, payment.customer_id),
         policy_number=policy.policy_number if policy else None,
         claim_number=claim.claim_number if claim else None,
         installment_due_date=schedule.due_date if schedule else None,
         installment_amount=schedule.amount_due if schedule else None,
     )
+
+
+def _utc_date(value: datetime | None) -> date:
+    """The UTC calendar date of a timestamp; receipts label their dates as UTC.
+
+    No business timezone is configured, so the receipt says "UTC" explicitly
+    rather than implying a local date.
+    """
+    if value is None:
+        return datetime.now(UTC).date()
+    if value.tzinfo is None:
+        return value.date()
+    return value.astimezone(UTC).date()
 
 
 def receipt_file_name(payment: Payment) -> str:
@@ -324,7 +339,10 @@ async def render_receipt(db: AsyncSession, payment: Payment) -> bytes:
     object storage: the payment row is the record, and a voided payment must
     never leave a downloadable receipt behind.
     """
-    return render_payment_receipt(await build_receipt_data(db, payment))
+    data = await build_receipt_data(db, payment)
+    # reportlab is synchronous and CPU-bound; render in a worker thread so a
+    # receipt request cannot stall other requests on the event loop.
+    return await to_thread.run_sync(render_payment_receipt, data)
 
 
 async def try_generate(coro, *, description: str) -> Document | None:

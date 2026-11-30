@@ -342,7 +342,9 @@ async def list_customer_documents(
 )
 async def list_customer_audit(
     customer_id: uuid.UUID,
-    action: str | None = Query(None, description="Exact verb or prefix, e.g. claim."),
+    action: str | None = Query(
+        None, max_length=100, description="Exact verb or prefix, e.g. claim."
+    ),
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
     page: int = Query(1, ge=1, le=MAX_PAGE),

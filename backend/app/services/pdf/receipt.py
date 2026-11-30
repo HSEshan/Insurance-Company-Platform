@@ -47,7 +47,7 @@ def render_payment_receipt(data: ReceiptData) -> bytes:
         Paragraph(title, TITLE),
         Paragraph(
             f"{_humanize(data.payment_type)} · {_humanize(data.status)} "
-            f"{data.paid_on.isoformat()}",
+            f"{data.paid_on.isoformat()} (UTC)",
             SUBTITLE,
         ),
         spacer(6),
@@ -63,13 +63,13 @@ def render_payment_receipt(data: ReceiptData) -> bytes:
         claim = escape(data.claim_number or "your claim")
         lead = (
             f"A payout of <b>{amount}</b> for claim {claim} was disbursed on "
-            f"{data.paid_on.isoformat()}."
+            f"{data.paid_on.isoformat()} (UTC)."
         )
     else:
         policy = escape(data.policy_number or "your policy")
         lead = (
             f"Thank you. We received your payment of <b>{amount}</b> for policy "
-            f"{policy} on {data.paid_on.isoformat()}."
+            f"{policy} on {data.paid_on.isoformat()} (UTC)."
         )
     story.append(Paragraph(lead, BODY))
 
@@ -78,7 +78,7 @@ def render_payment_receipt(data: ReceiptData) -> bytes:
         ("Reference number", receipt_number),
         ("Amount", amount),
         ("Payment method", _humanize(data.method)),
-        ("Date processed", data.paid_on.isoformat()),
+        ("Date processed (UTC)", data.paid_on.isoformat()),
         ("Status", _humanize(data.status)),
     ]
     if data.policy_number:

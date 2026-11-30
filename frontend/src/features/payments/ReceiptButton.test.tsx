@@ -61,7 +61,12 @@ describe("ReceiptButton", () => {
     expect(requested).toEqual(["pay-1"]);
     const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
     expect(anchor.download).toBe("receipt-ACH-20261130-ABC123.pdf");
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:receipt");
+    // The anchor is detached after the click, and the URL is revoked later.
+    expect(anchor.isConnected).toBe(false);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:receipt"), {
+      timeout: 3000,
+    });
   });
 
   it("reports a failed download", async () => {

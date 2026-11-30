@@ -207,6 +207,22 @@ def test_page_is_bounded(client, calls, resource) -> None:
 
 
 @pytest.mark.parametrize(
+    "path", ["{prefix}/{id}/audit", "/api/v1/audit", "/api/v1/audit/export"]
+)
+def test_audit_action_filter_is_bounded(client, calls, monkeypatch, path) -> None:
+    exported: list = []
+    monkeypatch.setattr(audit_service, "export_csv", lambda *a, **k: exported.append(1))
+    target = _customer()
+    _as(make_user(role=UserRole.manager), target)
+    url = path.format(prefix=PREFIX, id=target.id)
+
+    response = client.get(url, params={"action": "a" * 101})
+
+    assert response.status_code == 422
+    assert calls == {} and exported == []
+
+
+@pytest.mark.parametrize(
     ("role", "expected"),
     [
         (UserRole.agent, 200),

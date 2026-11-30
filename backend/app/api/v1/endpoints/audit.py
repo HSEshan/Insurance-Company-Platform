@@ -34,7 +34,9 @@ async def list_audit_logs(
     entity_type: str | None = Query(None),
     entity_id: uuid.UUID | None = Query(None),
     actor_id: uuid.UUID | None = Query(None),
-    action: str | None = Query(None, description="Exact verb or prefix, e.g. claim."),
+    action: str | None = Query(
+        None, max_length=100, description="Exact verb or prefix, e.g. claim."
+    ),
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
     page: int = Query(1, ge=1),
@@ -66,7 +68,7 @@ async def export_audit_logs(
     entity_type: str | None = Query(None),
     entity_id: uuid.UUID | None = Query(None),
     actor_id: uuid.UUID | None = Query(None),
-    action: str | None = Query(None),
+    action: str | None = Query(None, max_length=100),
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
     _: User = Depends(require_roles(*MANAGER_AND_UP)),

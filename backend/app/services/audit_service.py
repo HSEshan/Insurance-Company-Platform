@@ -199,7 +199,9 @@ async def list_logs(
     date_to: datetime | None = None,
     page: int = 1,
     per_page: int = 50,
+    scope: ColumnElement[bool] | None = None,
 ) -> tuple[list[AuditLogRead], int]:
+    """Query the log. ``scope`` is an extra condition, e.g. one customer's records."""
     filters = dict(
         entity_type=entity_type,
         entity_id=entity_id,
@@ -211,12 +213,14 @@ async def list_logs(
     count_stmt = select(func.count()).select_from(AuditLog)
     for condition in _filters(**filters):
         count_stmt = count_stmt.where(condition)
+    list_stmt = _list_stmt(**filters)
+    if scope is not None:
+        count_stmt = count_stmt.where(scope)
+        list_stmt = list_stmt.where(scope)
     total = int(await db.scalar(count_stmt) or 0)
 
     rows = (
-        await db.execute(
-            _list_stmt(**filters).offset((page - 1) * per_page).limit(per_page)
-        )
+        await db.execute(list_stmt.offset((page - 1) * per_page).limit(per_page))
     ).all()
     items = [
         to_read(entry, actor_email=email, actor_first=first, actor_last=last)

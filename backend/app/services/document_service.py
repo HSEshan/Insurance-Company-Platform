@@ -11,16 +11,20 @@ import hashlib
 import uuid
 from pathlib import PurePosixPath
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import ColumnElement
 
 from app.core import storage
 from app.core.config import settings
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
 from app.core.storage import Bucket
+from app.models.claim import Claim
 from app.models.customer import Customer
 from app.models.document import Document
 from app.models.enums import DocumentOwnerType, DocumentType, UserRole
+from app.models.policy import Policy
+from app.models.quote import Quote
 from app.models.user import User
 from app.schemas.document import (
     DocumentCreate,
@@ -304,6 +308,61 @@ async def list_documents(
         stmt = stmt.where(Document.document_type == document_type)
     stmt = stmt.order_by(Document.created_at.desc())
     return list((await db.scalars(stmt)).all())
+
+
+def customer_documents_condition(customer_id: uuid.UUID) -> ColumnElement[bool]:
+    """Documents filed on the customer or on any of their quotes/policies/claims."""
+    return or_(
+        and_(
+            Document.owner_type == DocumentOwnerType.customer,
+            Document.owner_id == customer_id,
+        ),
+        and_(
+            Document.owner_type == DocumentOwnerType.quote,
+            Document.owner_id.in_(
+                select(Quote.id).where(Quote.customer_id == customer_id)
+            ),
+        ),
+        and_(
+            Document.owner_type == DocumentOwnerType.policy,
+            Document.owner_id.in_(
+                select(Policy.id).where(Policy.customer_id == customer_id)
+            ),
+        ),
+        and_(
+            Document.owner_type == DocumentOwnerType.claim,
+            Document.owner_id.in_(
+                select(Claim.id).where(Claim.customer_id == customer_id)
+            ),
+        ),
+    )
+
+
+async def list_customer_documents(
+    db: AsyncSession,
+    actor: User,
+    customer_id: uuid.UUID,
+    *,
+    document_type: DocumentType | None = None,
+    page: int = 1,
+    per_page: int = 50,
+) -> tuple[list[Document], int]:
+    await assert_owner_access(db, DocumentOwnerType.customer, customer_id, actor)
+
+    condition = customer_documents_condition(customer_id)
+    if document_type is not None:
+        condition = and_(condition, Document.document_type == document_type)
+    total = int(
+        await db.scalar(select(func.count(Document.id)).where(condition)) or 0
+    )
+    stmt = (
+        select(Document)
+        .where(condition)
+        .order_by(Document.created_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    )
+    return list((await db.scalars(stmt)).all()), total
 
 
 async def count_documents(

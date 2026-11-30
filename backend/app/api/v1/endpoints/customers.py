@@ -14,6 +14,7 @@ from app.api.deps import (
     get_current_user,
     require_roles,
 )
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import (
     ClaimStatus,
@@ -58,7 +59,13 @@ CUSTOMER_OR_AGENT_AND_UP = (UserRole.customer, *AGENT_AND_UP)
 MAX_PAGE = 10_000
 
 
-@router.get("/me", response_model=Envelope[CustomerRead])
+@router.get(
+    "/me",
+    response_model=Envelope[CustomerRead],
+    summary="Get my customer profile",
+    description="For the signed-in customer.",
+    responses=error_responses(401, 403, 404),
+)
 async def get_my_profile(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -67,7 +74,13 @@ async def get_my_profile(
     return ok(customer_service.to_read(customer))
 
 
-@router.patch("/me", response_model=Envelope[CustomerRead])
+@router.patch(
+    "/me",
+    response_model=Envelope[CustomerRead],
+    summary="Update my customer profile",
+    description="For the signed-in customer.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def update_my_profile(
     payload: CustomerUpdate,
     current_user: User = Depends(get_current_user),
@@ -80,7 +93,13 @@ async def update_my_profile(
     return ok(customer_service.to_read(updated))
 
 
-@router.get("", response_model=Envelope[list[CustomerListItem]])
+@router.get(
+    "",
+    response_model=Envelope[list[CustomerListItem]],
+    summary="List customers",
+    description="Agent and up. `search` matches name or email (case-insensitive substring).",
+    responses=error_responses(401, 403, 422),
+)
 async def list_customers(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
@@ -112,6 +131,9 @@ async def list_customers(
     "",
     response_model=Envelope[CustomerRead],
     status_code=status.HTTP_201_CREATED,
+    summary="Create a customer",
+    description="Agent and up. Creates the login and profile together.",
+    responses=error_responses(401, 403, 409, 422),
 )
 async def create_customer(
     payload: CustomerCreate,
@@ -122,7 +144,13 @@ async def create_customer(
     return ok(customer_service.to_read(customer))
 
 
-@router.get("/{customer_id}", response_model=Envelope[CustomerRead])
+@router.get(
+    "/{customer_id}",
+    response_model=Envelope[CustomerRead],
+    summary="Get a customer",
+    description="Agent and up.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_customer(
     customer_id: uuid.UUID,
     _: User = Depends(require_roles(*AGENT_AND_UP)),
@@ -132,7 +160,13 @@ async def get_customer(
     return ok(customer_service.to_read(customer))
 
 
-@router.patch("/{customer_id}", response_model=Envelope[CustomerRead])
+@router.patch(
+    "/{customer_id}",
+    response_model=Envelope[CustomerRead],
+    summary="Update a customer",
+    description="Agent and up.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def update_customer(
     customer_id: uuid.UUID,
     payload: CustomerUpdate,
@@ -145,7 +179,13 @@ async def update_customer(
     return ok(customer_service.to_read(customer))
 
 
-@router.delete("/{customer_id}", response_model=Envelope[dict])
+@router.delete(
+    "/{customer_id}",
+    response_model=Envelope[dict],
+    summary="Deactivate a customer",
+    description="Manager and up. Soft delete: the account is disabled, not removed.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def deactivate_customer(
     customer_id: uuid.UUID,
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
@@ -166,7 +206,10 @@ async def deactivate_customer(
 # is Manager+ as for ``/audit``.
 # --------------------------------------------------------------------------- #
 @router.get(
-    "/{customer_id}/policies", response_model=Envelope[list[PolicyListItem]]
+    "/{customer_id}/policies",
+    response_model=Envelope[list[PolicyListItem]],
+    summary="List a customer's policies",
+    responses=error_responses(401, 403, 404, 422),
 )
 async def list_customer_policies(
     customer_id: uuid.UUID,
@@ -195,7 +238,12 @@ async def list_customer_policies(
     )
 
 
-@router.get("/{customer_id}/claims", response_model=Envelope[list[ClaimListItem]])
+@router.get(
+    "/{customer_id}/claims",
+    response_model=Envelope[list[ClaimListItem]],
+    summary="List a customer's claims",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def list_customer_claims(
     customer_id: uuid.UUID,
     page: int = Query(1, ge=1, le=MAX_PAGE),
@@ -223,7 +271,12 @@ async def list_customer_claims(
     )
 
 
-@router.get("/{customer_id}/payments", response_model=Envelope[list[PaymentRead]])
+@router.get(
+    "/{customer_id}/payments",
+    response_model=Envelope[list[PaymentRead]],
+    summary="List a customer's payments",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def list_customer_payments(
     customer_id: uuid.UUID,
     payment_type: PaymentType | None = Query(None),
@@ -250,7 +303,10 @@ async def list_customer_payments(
 
 
 @router.get(
-    "/{customer_id}/documents", response_model=Envelope[list[DocumentRead]]
+    "/{customer_id}/documents",
+    response_model=Envelope[list[DocumentRead]],
+    summary="List a customer's documents",
+    responses=error_responses(401, 403, 404, 422),
 )
 async def list_customer_documents(
     customer_id: uuid.UUID,
@@ -278,7 +334,12 @@ async def list_customer_documents(
     )
 
 
-@router.get("/{customer_id}/audit", response_model=Envelope[list[AuditLogRead]])
+@router.get(
+    "/{customer_id}/audit",
+    response_model=Envelope[list[AuditLogRead]],
+    summary="List a customer's audit trail",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def list_customer_audit(
     customer_id: uuid.UUID,
     action: str | None = Query(None, description="Exact verb or prefix, e.g. claim."),

@@ -11,6 +11,7 @@ from sqlalchemy.sql import ColumnElement
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.security import encrypt_pii, hash_password
+from app.core.text_search import LIKE_ESCAPE, escape_like
 from app.models.audit import AuditLog
 from app.models.billing import Payment, PremiumSchedule
 from app.models.claim import Claim
@@ -103,6 +104,16 @@ async def create_customer(
     return await get_customer(db, customer.id)
 
 
+def search_condition(search: str) -> ColumnElement[bool]:
+    """Case-insensitive substring match on name/email, wildcards matched literally."""
+    pattern = f"%{escape_like(search.lower())}%"
+    return or_(
+        func.lower(User.first_name).like(pattern, escape=LIKE_ESCAPE),
+        func.lower(User.last_name).like(pattern, escape=LIKE_ESCAPE),
+        func.lower(User.email).like(pattern, escape=LIKE_ESCAPE),
+    )
+
+
 async def list_customers(
     db: AsyncSession, *, page: int, per_page: int, search: str | None
 ) -> tuple[list[Customer], int]:
@@ -112,12 +123,7 @@ async def list_customers(
     count_stmt = select(func.count(Customer.id)).join(User, Customer.user_id == User.id)
 
     if search:
-        pattern = f"%{search.lower()}%"
-        condition = or_(
-            func.lower(User.first_name).like(pattern),
-            func.lower(User.last_name).like(pattern),
-            func.lower(User.email).like(pattern),
-        )
+        condition = search_condition(search)
         stmt = stmt.where(condition)
         count_stmt = count_stmt.where(condition)
 

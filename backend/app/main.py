@@ -36,9 +36,34 @@ async def lifespan(app: FastAPI):
     await redis_client.aclose()
 
 
+# Tag order and descriptions for the Swagger UI at /api/docs.
+OPENAPI_TAGS: list[dict[str, str]] = [
+    {"name": "health", "description": "Liveness and readiness probes."},
+    {"name": "public", "description": "Unauthenticated landing-page config."},
+    {"name": "auth", "description": "Registration, login, tokens and passwords."},
+    {"name": "mfa", "description": "Email/phone verification and two-factor auth."},
+    {"name": "admin", "description": "Staff user management (Super Admin only)."},
+    {"name": "customers", "description": "Customer profiles and their related records."},
+    {"name": "quotes", "description": "Rating, quotes and underwriting decisions."},
+    {"name": "policies", "description": "Policy lifecycle and endorsements."},
+    {"name": "claims", "description": "Claims lifecycle, notes and disputes."},
+    {"name": "documents", "description": "Document uploads and downloads (object storage)."},
+    {"name": "payments", "description": "Premium payments, receipts and voids."},
+    {"name": "notifications", "description": "In-app notifications for the current user."},
+    {"name": "audit", "description": "Append-only audit trail (Manager and up)."},
+    {"name": "reports", "description": "Role dashboards and management reports."},
+    {"name": "chat", "description": "Live chat for visitors and customers."},
+]
+
 app = FastAPI(
     title=settings.APP_NAME,
     version="0.1.0",
+    description=(
+        "Insurance back-office API. Every response uses the envelope "
+        "`{success, data, meta, error}`; errors carry `error.code` and `error.message`. "
+        "Authenticate with `Authorization: Bearer <access token>`."
+    ),
+    openapi_tags=OPENAPI_TAGS,
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
     lifespan=lifespan,
@@ -128,6 +153,6 @@ async def validation_exception_handler(
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 
-@app.get("/")
+@app.get("/", tags=["health"], summary="API index", description="Name and docs link.")
 async def root() -> dict:
     return {"name": settings.APP_NAME, "docs": "/api/docs"}

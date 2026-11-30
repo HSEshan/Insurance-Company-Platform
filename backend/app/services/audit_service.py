@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
 from app.core import request_context
+from app.core.text_search import LIKE_ESCAPE, escape_like
 from app.models.audit import AuditLog
 from app.models.enums import UserRole
 from app.models.user import User
@@ -133,8 +134,11 @@ def _filters(
     if actor_id is not None:
         conditions.append(AuditLog.actor_id == actor_id)
     if action:
-        # Prefix match lets managers filter ``claim.*`` or exact verbs.
-        conditions.append(AuditLog.action.ilike(f"{action}%"))
+        # Prefix match lets managers filter ``claim.*`` or exact verbs. Wildcards
+        # in the input are escaped so ``claim_x`` cannot match ``claimXx``.
+        conditions.append(
+            AuditLog.action.ilike(f"{escape_like(action)}%", escape=LIKE_ESCAPE)
+        )
     if date_from is not None:
         conditions.append(AuditLog.created_at >= date_from)
     if date_to is not None:

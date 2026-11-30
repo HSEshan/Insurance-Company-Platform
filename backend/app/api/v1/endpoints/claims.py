@@ -14,6 +14,7 @@ from app.api.deps import (
     get_current_user,
     require_roles,
 )
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import ClaimStatus, ClaimType, DocumentOwnerType, UserRole
 from app.models.user import User
@@ -47,7 +48,12 @@ _CLAIM_READERS = {
 }
 
 
-@router.get("/adjusters", response_model=Envelope[list[UserRead]])
+@router.get(
+    "/adjusters",
+    response_model=Envelope[list[UserRead]],
+    summary="List adjusters",
+    responses=error_responses(401, 403),
+)
 async def list_adjusters(
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -61,7 +67,13 @@ async def list_adjusters(
     return ok(list(rows.all()))
 
 
-@router.get("", response_model=Envelope[list[ClaimListItem]])
+@router.get(
+    "",
+    response_model=Envelope[list[ClaimListItem]],
+    summary="List claims",
+    description="Staff see claims by role; customers see their own. Filter by status.",
+    responses=error_responses(401, 403, 422),
+)
 async def list_claims(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
@@ -90,6 +102,11 @@ async def list_claims(
     "",
     response_model=Envelope[ClaimRead],
     status_code=status.HTTP_201_CREATED,
+    summary="Submit a claim (FNOL)",
+    description=(
+        "Customers or agents file a claim on an active policy; fraud scoring runs on submit."
+    ),
+    responses=error_responses(401, 403, 404, 409, 422),
 )
 async def submit_claim(
     payload: ClaimCreate,
@@ -101,7 +118,13 @@ async def submit_claim(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.get("/{claim_id}", response_model=Envelope[ClaimRead])
+@router.get(
+    "/{claim_id}",
+    response_model=Envelope[ClaimRead],
+    summary="Get a claim",
+    description="Includes notes visible to the caller.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_claim(
     claim_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -113,7 +136,13 @@ async def get_claim(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.post("/{claim_id}/assign", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/assign",
+    response_model=Envelope[ClaimRead],
+    summary="Assign a claim to an adjuster",
+    description="Manager and up.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def assign_claim(
     claim_id: uuid.UUID,
     payload: ClaimAssign,
@@ -124,7 +153,13 @@ async def assign_claim(
     return ok(claim_service.to_read(claim))
 
 
-@router.post("/{claim_id}/investigate", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/investigate",
+    response_model=Envelope[ClaimRead],
+    summary="Start investigating a claim",
+    description="Adjuster and up.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def investigate_claim(
     claim_id: uuid.UUID,
     current_user: User = Depends(require_roles(*ADJUSTER_AND_UP)),
@@ -134,7 +169,13 @@ async def investigate_claim(
     return ok(claim_service.to_read(claim))
 
 
-@router.post("/{claim_id}/request-info", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/request-info",
+    response_model=Envelope[ClaimRead],
+    summary="Request more information on a claim",
+    description="Adjuster and up. Sends the claimant a message.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def request_info(
     claim_id: uuid.UUID,
     payload: ClaimReject,
@@ -149,7 +190,13 @@ async def request_info(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.post("/{claim_id}/approve", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/approve",
+    response_model=Envelope[ClaimRead],
+    summary="Approve a claim",
+    description="Adjuster and up, within authority limits. Queues a determination letter.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def approve_claim(
     claim_id: uuid.UUID,
     payload: ClaimApprove,
@@ -167,7 +214,13 @@ async def approve_claim(
     return ok(claim_service.to_read(claim))
 
 
-@router.post("/{claim_id}/reject", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/reject",
+    response_model=Envelope[ClaimRead],
+    summary="Reject a claim",
+    description="Adjuster and up. Queues a determination letter.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def reject_claim(
     claim_id: uuid.UUID,
     payload: ClaimReject,
@@ -186,7 +239,13 @@ async def reject_claim(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.post("/{claim_id}/dispute", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/dispute",
+    response_model=Envelope[ClaimRead],
+    summary="Dispute a claim decision",
+    description="The claimant (or a Super Admin) disputes a rejection or approval.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def dispute_claim(
     claim_id: uuid.UUID,
     payload: ClaimDispute,
@@ -200,7 +259,13 @@ async def dispute_claim(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.post("/{claim_id}/resolve-dispute", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/resolve-dispute",
+    response_model=Envelope[ClaimRead],
+    summary="Resolve a claim dispute",
+    description="Manager and up. Queues a new determination letter.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def resolve_dispute(
     claim_id: uuid.UUID,
     payload: ClaimResolveDispute,
@@ -220,7 +285,13 @@ async def resolve_dispute(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.post("/{claim_id}/pay", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/pay",
+    response_model=Envelope[ClaimRead],
+    summary="Pay an approved claim",
+    description="Manager and up. Records the payout.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def pay_claim(
     claim_id: uuid.UUID,
     current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
@@ -231,7 +302,12 @@ async def pay_claim(
     return ok(claim_service.to_read(claim, notes))
 
 
-@router.post("/{claim_id}/close", response_model=Envelope[ClaimRead])
+@router.post(
+    "/{claim_id}/close",
+    response_model=Envelope[ClaimRead],
+    summary="Close a claim",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def close_claim(
     claim_id: uuid.UUID,
     _: User = Depends(
@@ -248,7 +324,13 @@ async def close_claim(
     return ok(claim_service.to_read(claim))
 
 
-@router.get("/{claim_id}/notes", response_model=Envelope[list[ClaimNoteRead]])
+@router.get(
+    "/{claim_id}/notes",
+    response_model=Envelope[list[ClaimNoteRead]],
+    summary="List claim notes",
+    description="Internal notes are hidden from customers.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_notes(
     claim_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -264,6 +346,9 @@ async def get_notes(
     "/{claim_id}/notes",
     response_model=Envelope[ClaimNoteRead],
     status_code=status.HTTP_201_CREATED,
+    summary="Add a claim note",
+    description="Adjuster and up.",
+    responses=error_responses(401, 403, 404, 422),
 )
 async def add_note(
     claim_id: uuid.UUID,
@@ -275,7 +360,12 @@ async def add_note(
     return ok(ClaimNoteRead.model_validate(note))
 
 
-@router.get("/{claim_id}/documents", response_model=Envelope[list[DocumentRead]])
+@router.get(
+    "/{claim_id}/documents",
+    response_model=Envelope[list[DocumentRead]],
+    summary="List claim documents",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def list_claim_documents(
     claim_id: uuid.UUID,
     current_user: User = Depends(get_current_user),

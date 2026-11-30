@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AGENT_AND_UP, get_current_user, require_roles
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import PaymentFrequency, PolicyType, QuoteStatus, UserRole
 from app.models.user import User
@@ -47,7 +48,13 @@ _QUOTE_READERS = {
 # --------------------------------------------------------------------------- #
 # Stateless rating previews
 # --------------------------------------------------------------------------- #
-@router.post("/rate/auto", response_model=Envelope[RatingResult])
+@router.post(
+    "/rate/auto",
+    response_model=Envelope[RatingResult],
+    summary="Rate an auto quote",
+    description="Prices the input without saving a quote.",
+    responses=error_responses(401, 403, 422),
+)
 async def rate_auto_quote(
     payload: AutoRatingInput,
     _: User = Depends(require_roles(*_QUOTERS)),
@@ -55,7 +62,13 @@ async def rate_auto_quote(
     return ok(rate_auto(payload))
 
 
-@router.post("/rate/home", response_model=Envelope[RatingResult])
+@router.post(
+    "/rate/home",
+    response_model=Envelope[RatingResult],
+    summary="Rate a home quote",
+    description="Prices the input without saving a quote.",
+    responses=error_responses(401, 403, 422),
+)
 async def rate_home_quote(
     payload: HomeRatingInput,
     _: User = Depends(require_roles(*_QUOTERS)),
@@ -63,7 +76,13 @@ async def rate_home_quote(
     return ok(rate_home(payload))
 
 
-@router.post("/rate/life", response_model=Envelope[RatingResult])
+@router.post(
+    "/rate/life",
+    response_model=Envelope[RatingResult],
+    summary="Rate a life quote",
+    description="Prices the input without saving a quote.",
+    responses=error_responses(401, 403, 422),
+)
 async def rate_life_quote(
     payload: LifeRatingInput,
     _: User = Depends(require_roles(*_QUOTERS)),
@@ -74,7 +93,13 @@ async def rate_life_quote(
 # --------------------------------------------------------------------------- #
 # Persisted quotes
 # --------------------------------------------------------------------------- #
-@router.get("", response_model=Envelope[list[QuoteListItem]])
+@router.get(
+    "",
+    response_model=Envelope[list[QuoteListItem]],
+    summary="List quotes",
+    description="Staff see quotes by role; customers see their own.",
+    responses=error_responses(401, 403, 422),
+)
 async def list_quotes(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
@@ -106,6 +131,9 @@ async def list_quotes(
     "",
     response_model=Envelope[QuoteRead],
     status_code=status.HTTP_201_CREATED,
+    summary="Create a quote",
+    description="Rates and saves a draft quote for a customer.",
+    responses=error_responses(401, 403, 404, 422),
 )
 async def create_quote(
     payload: QuoteCreate,
@@ -116,7 +144,12 @@ async def create_quote(
     return ok(quote_service.to_read(quote))
 
 
-@router.get("/{quote_id}", response_model=Envelope[QuoteRead])
+@router.get(
+    "/{quote_id}",
+    response_model=Envelope[QuoteRead],
+    summary="Get a quote",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_quote(
     quote_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -127,7 +160,13 @@ async def get_quote(
     return ok(quote_service.to_read(quote))
 
 
-@router.patch("/{quote_id}", response_model=Envelope[QuoteRead])
+@router.patch(
+    "/{quote_id}",
+    response_model=Envelope[QuoteRead],
+    summary="Update a draft quote",
+    description="Re-rates the quote.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def update_quote(
     quote_id: uuid.UUID,
     payload: QuoteUpdate,
@@ -140,7 +179,12 @@ async def update_quote(
     return ok(quote_service.to_read(updated))
 
 
-@router.post("/{quote_id}/submit", response_model=Envelope[QuoteRead])
+@router.post(
+    "/{quote_id}/submit",
+    response_model=Envelope[QuoteRead],
+    summary="Submit a quote for underwriting",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def submit_quote(
     quote_id: uuid.UUID,
     current_user: User = Depends(require_roles(*_UNDERWRITERS)),
@@ -152,7 +196,13 @@ async def submit_quote(
     return ok(quote_service.to_read(updated))
 
 
-@router.post("/{quote_id}/approve", response_model=Envelope[QuoteRead])
+@router.post(
+    "/{quote_id}/approve",
+    response_model=Envelope[QuoteRead],
+    summary="Approve a quote",
+    description="Underwriting approval.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def approve_quote(
     quote_id: uuid.UUID,
     current_user: User = Depends(require_roles(*_UNDERWRITERS)),
@@ -164,7 +214,13 @@ async def approve_quote(
     return ok(quote_service.to_read(updated))
 
 
-@router.post("/{quote_id}/reject", response_model=Envelope[QuoteRead])
+@router.post(
+    "/{quote_id}/reject",
+    response_model=Envelope[QuoteRead],
+    summary="Reject a quote",
+    description="Underwriting rejection with an optional reason.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def reject_quote(
     quote_id: uuid.UUID,
     payload: QuoteReject | None = None,
@@ -178,7 +234,13 @@ async def reject_quote(
     return ok(quote_service.to_read(updated))
 
 
-@router.post("/{quote_id}/bind", response_model=Envelope[PolicyRead])
+@router.post(
+    "/{quote_id}/bind",
+    response_model=Envelope[PolicyRead],
+    summary="Bind a quote into a policy",
+    description="Issues the policy and its premium schedule from an approved quote.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def bind_quote(
     quote_id: uuid.UUID,
     payload: PolicyBindRequest | None = None,

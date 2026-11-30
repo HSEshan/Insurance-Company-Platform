@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SUPER_ADMIN_ONLY, require_roles
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import UserRole
 from app.models.user import User
@@ -25,7 +26,13 @@ from app.services import staff_service
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
 
-@router.get("", response_model=Envelope[list[UserRead]])
+@router.get(
+    "",
+    response_model=Envelope[list[UserRead]],
+    summary="List staff users",
+    description="Super Admin only. Filter by role; inactive users included by default.",
+    responses=error_responses(401, 403, 422),
+)
 async def list_staff(
     role: UserRole | None = Query(None),
     include_inactive: bool = Query(True),
@@ -51,6 +58,9 @@ async def list_staff(
     "",
     response_model=Envelope[StaffCreateResult],
     status_code=status.HTTP_201_CREATED,
+    summary="Create a staff user",
+    description="Super Admin only. Returns the new user plus a one-time temporary password.",
+    responses=error_responses(401, 403, 409, 422),
 )
 async def create_staff(
     payload: StaffCreate,
@@ -61,7 +71,13 @@ async def create_staff(
     return ok(result)
 
 
-@router.get("/{user_id}", response_model=Envelope[UserRead])
+@router.get(
+    "/{user_id}",
+    response_model=Envelope[UserRead],
+    summary="Get a staff user",
+    description="Super Admin only.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_staff(
     user_id: uuid.UUID,
     _: User = Depends(require_roles(*SUPER_ADMIN_ONLY)),
@@ -71,7 +87,16 @@ async def get_staff(
     return ok(UserRead.model_validate(user))
 
 
-@router.get("/{user_id}/open-work", response_model=Envelope[OpenWorkSummary])
+@router.get(
+    "/{user_id}/open-work",
+    response_model=Envelope[OpenWorkSummary],
+    summary="Summarise a staff user's open work",
+    description=(
+        "Super Admin only. Counts of open claims, quotes and endorsements to reassign before"
+        " deactivation."
+    ),
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_open_work(
     user_id: uuid.UUID,
     _: User = Depends(require_roles(*SUPER_ADMIN_ONLY)),
@@ -81,7 +106,13 @@ async def get_open_work(
     return ok(await staff_service.open_work(db, user))
 
 
-@router.patch("/{user_id}", response_model=Envelope[UserRead])
+@router.patch(
+    "/{user_id}",
+    response_model=Envelope[UserRead],
+    summary="Update a staff user",
+    description="Super Admin only. Changes name, phone or role.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def update_staff(
     user_id: uuid.UUID,
     payload: StaffUpdate,
@@ -92,7 +123,16 @@ async def update_staff(
     return ok(UserRead.model_validate(user))
 
 
-@router.post("/{user_id}/deactivate", response_model=Envelope[UserRead])
+@router.post(
+    "/{user_id}/deactivate",
+    response_model=Envelope[UserRead],
+    summary="Deactivate a staff user",
+    description=(
+        "Super Admin only. Optionally reassigns open work; the last active Super Admin "
+        "cannot be deactivated."
+    ),
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def deactivate_staff(
     user_id: uuid.UUID,
     payload: StaffDeactivate,
@@ -103,7 +143,13 @@ async def deactivate_staff(
     return ok(UserRead.model_validate(user))
 
 
-@router.post("/{user_id}/reactivate", response_model=Envelope[UserRead])
+@router.post(
+    "/{user_id}/reactivate",
+    response_model=Envelope[UserRead],
+    summary="Reactivate a staff user",
+    description="Super Admin only.",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def reactivate_staff(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles(*SUPER_ADMIN_ONLY)),
@@ -113,7 +159,15 @@ async def reactivate_staff(
     return ok(UserRead.model_validate(user))
 
 
-@router.post("/{user_id}/reset-password", response_model=Envelope[StaffCreateResult])
+@router.post(
+    "/{user_id}/reset-password",
+    response_model=Envelope[StaffCreateResult],
+    summary="Reset a staff user's password",
+    description=(
+        "Super Admin only. Issues a new temporary password and revokes existing sessions."
+    ),
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def reset_staff_password(
     user_id: uuid.UUID,
     current_user: User = Depends(require_roles(*SUPER_ADMIN_ONLY)),

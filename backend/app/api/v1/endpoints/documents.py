@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import DocumentOwnerType, DocumentType
 from app.models.user import User
@@ -24,7 +25,12 @@ from app.services import document_service
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 
-@router.post("/presign-upload", response_model=Envelope[DocumentPresignResponse])
+@router.post(
+    "/presign-upload",
+    response_model=Envelope[DocumentPresignResponse],
+    summary="Get a presigned upload URL",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def presign_upload(
     payload: DocumentPresignRequest,
     current_user: User = Depends(get_current_user),
@@ -39,6 +45,8 @@ async def presign_upload(
     "",
     response_model=Envelope[DocumentRead],
     status_code=status.HTTP_201_CREATED,
+    summary="Record an uploaded document",
+    responses=error_responses(401, 403, 404, 409, 422),
 )
 async def create_document(
     payload: DocumentCreate,
@@ -50,7 +58,13 @@ async def create_document(
     return ok(DocumentRead.model_validate(document))
 
 
-@router.get("", response_model=Envelope[list[DocumentRead]])
+@router.get(
+    "",
+    response_model=Envelope[list[DocumentRead]],
+    summary="List documents for an owner",
+    description="Owner is a customer, policy or claim.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def list_documents(
     owner_type: DocumentOwnerType = Query(...),
     owner_id: uuid.UUID = Query(...),
@@ -68,7 +82,13 @@ async def list_documents(
     return ok([DocumentRead.model_validate(d) for d in documents])
 
 
-@router.get("/{document_id}/download", response_model=Envelope[DocumentDownload])
+@router.get(
+    "/{document_id}/download",
+    response_model=Envelope[DocumentDownload],
+    summary="Get a document download URL",
+    description="Returns a short-lived presigned URL.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def download_document(
     document_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -77,7 +97,13 @@ async def download_document(
     return ok(await document_service.build_download(db, document_id, current_user))
 
 
-@router.post("/{document_id}/verify", response_model=Envelope[DocumentRead])
+@router.post(
+    "/{document_id}/verify",
+    response_model=Envelope[DocumentRead],
+    summary="Mark a document as verified",
+    description="Staff only.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def verify_document(
     document_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -87,7 +113,13 @@ async def verify_document(
     return ok(DocumentRead.model_validate(document))
 
 
-@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a document",
+    description="Soft delete; the object is removed by a cleanup job.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def delete_document(
     document_id: uuid.UUID,
     current_user: User = Depends(get_current_user),

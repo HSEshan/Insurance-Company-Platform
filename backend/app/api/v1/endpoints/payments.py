@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import MANAGER_AND_UP, get_current_user, require_roles
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.core.storage import content_disposition
 from app.models.enums import PaymentStatus, PaymentType
@@ -19,7 +20,12 @@ from app.services import payment_service, pdf_service
 router = APIRouter(prefix="/payments", tags=["payments"])
 
 
-@router.get("", response_model=Envelope[list[PaymentRead]])
+@router.get(
+    "",
+    response_model=Envelope[list[PaymentRead]],
+    summary="List payments",
+    responses=error_responses(401, 403, 422),
+)
 async def list_payments(
     policy_id: uuid.UUID | None = Query(None),
     payment_type: PaymentType | None = Query(None),
@@ -46,6 +52,8 @@ async def list_payments(
     "",
     response_model=Envelope[PaymentRead],
     status_code=status.HTTP_201_CREATED,
+    summary="Record a premium payment",
+    responses=error_responses(401, 403, 404, 409, 422),
 )
 async def record_payment(
     payload: PaymentCreate,
@@ -57,7 +65,12 @@ async def record_payment(
     return ok(await payment_service.get_payment_read(db, payment.id, current_user))
 
 
-@router.get("/{payment_id}", response_model=Envelope[PaymentRead])
+@router.get(
+    "/{payment_id}",
+    response_model=Envelope[PaymentRead],
+    summary="Get a payment",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def get_payment(
     payment_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -69,7 +82,11 @@ async def get_payment(
 @router.get(
     "/{payment_id}/receipt",
     response_class=Response,
-    responses={200: {"content": {"application/pdf": {}}}},
+    responses={
+        200: {"content": {"application/pdf": {}}},
+        **error_responses(401, 403, 404, 409, 422),
+    },
+    summary="Download a payment receipt PDF",
 )
 async def download_receipt(
     payment_id: uuid.UUID,
@@ -91,7 +108,12 @@ async def download_receipt(
     )
 
 
-@router.post("/{payment_id}/void", response_model=Envelope[PaymentRead])
+@router.post(
+    "/{payment_id}/void",
+    response_model=Envelope[PaymentRead],
+    summary="Void a payment",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
 async def void_payment(
     payment_id: uuid.UUID,
     payload: PaymentVoid,

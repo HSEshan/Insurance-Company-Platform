@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     ForeignKey,
+    Index,
     Numeric,
     String,
     Text,
@@ -27,6 +28,11 @@ from app.models.enums import ClaimNoteType, ClaimStatus, ClaimType
 
 class Claim(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "claims"
+    __table_args__ = (
+        # Adjuster scope checks / lists filter on adjuster_id plus policy or customer.
+        Index("ix_claims_adjuster_id_policy_id", "adjuster_id", "policy_id"),
+        Index("ix_claims_adjuster_id_customer_id", "adjuster_id", "customer_id"),
+    )
 
     claim_number: Mapped[str] = mapped_column(
         String(30), unique=True, index=True, nullable=False
@@ -35,7 +41,10 @@ class Claim(Base, UUIDMixin, TimestampMixin):
         UUID(as_uuid=True), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("customers.id", ondelete="CASCADE"), nullable=False
+        UUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     claim_type: Mapped[ClaimType] = mapped_column(
         SQLEnum(ClaimType, name="claim_type"), nullable=False

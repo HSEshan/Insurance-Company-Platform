@@ -12,6 +12,8 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.models.audit import AuditLog
 from app.models.claim import Claim, ClaimNote
 from app.models.customer import Customer
@@ -238,6 +240,71 @@ async def test_rescore_updates_existing_sync_note() -> None:
     assert result is not None and result.score == Decimal("0.350")
     assert db.of(ClaimNote) == []
     assert "14 days" in note.body and "phone or address" in note.body
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        ClaimStatus.approved,
+        ClaimStatus.rejected,
+        ClaimStatus.disputed,
+        ClaimStatus.paid,
+        ClaimStatus.closed,
+    ],
+)
+async def test_rescore_skips_decided_claims(status: ClaimStatus) -> None:
+    """An adjuster's decision was made on the current score; leave it alone."""
+    claim, policy, customer = _fixture(
+        status=status,
+        fraud_score=Decimal("0.100"),
+        fraud_flag=False,
+        # Would score 0.65 (new policy + late report + high damage) if re-run.
+        incident_date=date(2025, 1, 2),
+        estimated_damage=Decimal("90000"),
+    )
+    db = QueueSession(claim, policy, customer, 0, None)
+
+    result = await rescore_claim_fraud(db, claim.id)
+
+    assert result is not None and result.skipped and not result.changed
+    assert claim.fraud_score == Decimal("0.100")
+    assert claim.fraud_flag is False
+    assert db.added == []
+    assert len(db.answers) == 4  # never looked past the claim
+
+
+@pytest.mark.parametrize(
+    "status",
+    [ClaimStatus.submitted, ClaimStatus.assigned, ClaimStatus.investigating],
+)
+async def test_rescore_still_runs_for_undecided_claims(status: ClaimStatus) -> None:
+    claim, policy, customer = _fixture(status=status, fraud_score=Decimal("0.000"))
+    db = QueueSession(claim, policy, customer, 3, None)
+
+    result = await rescore_claim_fraud(db, claim.id)
+
+    assert result is not None and not result.skipped
+    assert claim.fraud_score == Decimal("0.250")
+
+
+def test_score_claim_fraud_task_reports_skip(monkeypatch) -> None:
+    from app.services.claim_service import FraudRescore
+
+    skipped = FraudRescore(
+        claim_number="CLM-1",
+        score=Decimal("0.1"),
+        flagged=False,
+        signals=[],
+        changed=False,
+        skipped=True,
+    )
+    monkeypatch.setattr(tasks, "_run", lambda factory: skipped)
+
+    assert tasks.score_claim_fraud.run("abc") == {
+        "claim_id": "abc",
+        "skipped": True,
+        "changed": False,
+    }
 
 
 async def test_rescore_missing_claim_is_noop() -> None:

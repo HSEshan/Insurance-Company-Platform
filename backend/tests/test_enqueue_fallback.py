@@ -73,7 +73,7 @@ async def test_fallback_runs_inside_running_event_loop(broker_down: dict[str, An
     )
     await _settle(broker_down, 1)
 
-    assert queued is False
+    assert queued is None  # outcome is decided off-loop, after we return
     assert broker_down["delivered"] == [notification_id]
 
 
@@ -152,9 +152,9 @@ async def test_no_inline_fallback_still_skips_inside_loop(
         description="email",
         inline_fallback=False,
     )
-    await asyncio.sleep(0.05)
+    await tasks.drain_inline_tasks()
 
-    assert queued is False
+    assert queued is None
     assert broker_down["delivered"] == []
 
 
@@ -175,3 +175,93 @@ def test_enqueue_publish_wait_is_bounded() -> None:
     assert options["args"] == ("abc",)
     assert options["ignore_result"] is True  # no result-backend subscribe
     assert options["retry_policy"]["max_retries"] <= 1
+
+
+# --------------------------------------------------------------------------- #
+# The publish never blocks the event loop                                     #
+# --------------------------------------------------------------------------- #
+async def test_hanging_publish_does_not_block_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A publish that hangs 1 s (Redis down) must not stall other coroutines."""
+    import time
+
+    published: list[str] = []
+
+    def _slow_publish(*args: Any, **kwargs: Any) -> None:
+        time.sleep(1.0)
+        published.append(kwargs["args"][0])
+
+    task = MagicMock()
+    task.apply_async.side_effect = _slow_publish
+
+    ticks: list[float] = []
+
+    async def _ticker() -> None:
+        for _ in range(5):
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.05)
+
+    start = time.monotonic()
+    # Two publishes, like claim submit (fraud scoring + adjuster email).
+    assert tasks.enqueue(task, "a", description="one", inline_fallback=False) is None
+    assert tasks.enqueue(task, "b", description="two", inline_fallback=False) is None
+    assert time.monotonic() - start < 0.2  # enqueue itself returns at once
+
+    await _ticker()
+    # The ticker ran its five steps while both publishes were still hanging.
+    assert ticks[-1] - start < 0.8
+    assert published == []
+
+    await tasks.drain_inline_tasks()
+    assert sorted(published) == ["a", "b"]
+
+
+async def test_fallback_runs_on_the_callers_loop_not_the_publish_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    main_loop = asyncio.get_running_loop()
+    main_thread = threading.get_ident()
+    seen: dict[str, Any] = {}
+
+    def _publish_fails(*args: Any, **kwargs: Any) -> None:
+        seen["publish_thread"] = threading.get_ident()
+        raise ConnectionError("redis down")
+
+    async def _body(notification_id: str) -> bool:
+        seen["loop"] = asyncio.get_running_loop()
+        seen["body_thread"] = threading.get_ident()
+        return True
+
+    monkeypatch.setattr(tasks.send_notification_email, "apply_async", _publish_fails)
+    monkeypatch.setitem(tasks.INLINE_BODIES, tasks.send_notification_email.name, _body)
+
+    tasks.enqueue(tasks.send_notification_email, "n1", description="email")
+    await tasks.drain_inline_tasks()
+
+    assert seen["publish_thread"] != main_thread  # publish went off-loop
+    assert seen["loop"] is main_loop  # fallback came back to the caller's loop
+    assert seen["body_thread"] == main_thread
+
+
+async def test_successful_publish_in_loop_runs_no_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    async def _body(notification_id: str) -> bool:
+        calls.append(notification_id)
+        return True
+
+    task = MagicMock()
+    task.name = tasks.send_notification_email.name
+    monkeypatch.setitem(tasks.INLINE_BODIES, task.name, _body)
+
+    tasks.enqueue(task, "n1", description="email")
+    await tasks.drain_inline_tasks()
+
+    task.apply_async.assert_called_once()
+    assert task.apply_async.call_args.kwargs["ignore_result"] is True
+    assert calls == []

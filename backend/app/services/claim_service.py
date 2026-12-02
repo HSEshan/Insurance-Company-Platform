@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -389,13 +390,30 @@ async def _contact_changed_recently(
     return contact_change_in_audit(list(rows.all()))
 
 
+logger = logging.getLogger(__name__)
+
+# Statuses where an adjuster has made (or the claim has moved past) a decision.
+# The async re-score must not rewrite the fraud score/flag the decision was
+# based on, so it skips claims in these states.
+FRAUD_RESCORE_LOCKED_STATUSES = frozenset(
+    {
+        ClaimStatus.approved,
+        ClaimStatus.rejected,
+        ClaimStatus.disputed,
+        ClaimStatus.paid,
+        ClaimStatus.closed,
+    }
+)
+
+
 @dataclass(frozen=True)
 class FraudRescore:
     claim_number: str
-    score: Decimal
+    score: Decimal | None
     flagged: bool
     signals: list[str]
     changed: bool
+    skipped: bool = False
 
 
 async def rescore_claim_fraud(
@@ -408,9 +426,26 @@ async def rescore_claim_fraud(
     (claims filed before it, contact changes before it), so re-running gives the
     same result and only rewrites the score and the system signals note.
     """
-    claim = await db.scalar(select(Claim).where(Claim.id == claim_id))
+    # Lock the row so a decision committed while we score is seen here (we
+    # then skip) or waits for our commit, rather than being overwritten.
+    claim = await db.scalar(select(Claim).where(Claim.id == claim_id).with_for_update())
     if claim is None:
         return None
+    if claim.status in FRAUD_RESCORE_LOCKED_STATUSES:
+        logger.info(
+            "Fraud re-score skipped for %s: claim already %s",
+            claim.claim_number,
+            claim.status,
+        )
+        await db.commit()  # release the row lock
+        return FraudRescore(
+            claim_number=claim.claim_number,
+            score=claim.fraud_score,
+            flagged=claim.fraud_flag,
+            signals=[],
+            changed=False,
+            skipped=True,
+        )
     policy = await db.scalar(select(Policy).where(Policy.id == claim.policy_id))
     customer = await db.scalar(select(Customer).where(Customer.id == claim.customer_id))
     if policy is None or customer is None:

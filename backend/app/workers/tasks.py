@@ -178,7 +178,8 @@ def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
     """Full rule-based fraud scoring after ``claim.submitted`` (specs §6.5, §9).
 
     Replaces the provisional score computed synchronously at submit. Idempotent:
-    safe to retry or run again later.
+    safe to retry or run again later. Claims an adjuster has already decided are
+    left untouched (logged and skipped).
     """
     from app.services import claim_service
 
@@ -188,6 +189,8 @@ def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
     if result is None:
         logger.warning("Fraud scoring task: claim %s not found", claim_id)
         return None
+    if result.skipped:
+        return {"claim_id": claim_id, "skipped": True, "changed": False}
     logger.info(
         "Fraud score for %s: %s (flag=%s, changed=%s)",
         result.claim_number,
@@ -221,7 +224,8 @@ INLINE_BODIES: dict[str, Callable[..., Coroutine[Any, Any, Any]]] = {
     generate_claim_decision_letter.name: _generate_claim_decision_letter,
 }
 
-# Strong references so in-flight fallbacks are not garbage-collected mid-run.
+# Strong references so in-flight background publishes and inline fallbacks are
+# not garbage-collected mid-run.
 _inline_tasks: set[asyncio.Task[Any]] = set()
 
 
@@ -229,7 +233,7 @@ def _inline_done(description: str) -> Callable[[asyncio.Task[Any]], None]:
     def _callback(bg: asyncio.Task[Any]) -> None:
         _inline_tasks.discard(bg)
         if bg.cancelled():
-            logger.warning("Inline fallback for %s was cancelled", description)
+            logger.warning("Background enqueue for %s was cancelled", description)
         elif (exc := bg.exception()) is not None:
             logger.error("Inline fallback for %s also failed", description, exc_info=exc)
 
@@ -246,34 +250,69 @@ async def drain_inline_tasks(timeout: float | None = None) -> None:
             return
 
 
+def _publish(task: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+    # Fire-and-forget: nothing reads these results, and ignore_result skips
+    # the result-backend subscribe that ``delay()`` does first (20 retries
+    # 1s apart when Redis is down). One quick publish retry, then fall back.
+    task.apply_async(
+        args=args,
+        kwargs=kwargs,
+        ignore_result=True,
+        retry_policy=ENQUEUE_RETRY_POLICY,
+    )
+
+
+def _track(bg: asyncio.Task[Any], description: str) -> None:
+    _inline_tasks.add(bg)
+    bg.add_done_callback(_inline_done(description))
+
+
 def enqueue(
     task, *args, description: str, inline_fallback: bool = True, **kwargs
-) -> bool:
+) -> bool | None:
     """Send a task to the broker; fall back to running it inline if Redis is down.
 
     PDF generation and similar side effects must not fail the HTTP request when
     the worker stack is unavailable — the portfolio demo should still bind a
     policy on a laptop with only ``backend`` running. With
     ``inline_fallback=False`` a broker failure is only logged (the caller
-    already has a usable result). Returns whether the task was queued.
+    already has a usable result).
+
+    Without a running event loop (sync callers, Celery task bodies outside
+    ``_run``) the publish happens right here and the return value says whether
+    the task was queued.
 
     Inside a running event loop (FastAPI endpoints, or a task body under
-    ``_run``) the fallback cannot use ``task.apply()``: the Celery wrapper calls
-    ``asyncio.run`` (which raises there) and disposes the shared engine. The
-    async body is instead scheduled as a background task on the *same* loop, so
-    it uses the shared engine exactly as a request handler does and never
-    disposes it. Callers commit before enqueueing, so the body sees the rows.
+    ``_run``) the broker publish is blocking socket I/O that can take seconds
+    when Redis is down, so it must not run on the loop. ``enqueue`` instead
+    starts a tracked background task on that loop which awaits the publish in a
+    worker thread and returns ``None`` immediately (outcome not yet known). If
+    the publish fails, that background coroutine — which resumes on the
+    caller's loop, not in the thread — runs the inline fallback there. The
+    fallback cannot use ``task.apply()``: the Celery wrapper calls
+    ``asyncio.run`` (which raises in a running loop) and disposes the shared
+    engine. The async body is awaited on the *same* loop instead, so it uses the
+    shared engine exactly as a request handler does and never disposes it.
+    Callers commit before enqueueing, so the body sees the rows.
+    ``drain_inline_tasks`` waits for these background tasks too.
     """
     try:
-        # Fire-and-forget: nothing reads these results, and ignore_result skips
-        # the result-backend subscribe that ``delay()`` does first (20 retries
-        # 1s apart when Redis is down). One quick publish retry, then fall back.
-        task.apply_async(
-            args=args,
-            kwargs=kwargs,
-            ignore_result=True,
-            retry_policy=ENQUEUE_RETRY_POLICY,
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is not None:
+        bg = loop.create_task(
+            _enqueue_in_background(
+                task, args, kwargs, description=description, inline_fallback=inline_fallback
+            ),
+            name=f"enqueue: {description}",
         )
+        _track(bg, description)
+        return None
+
+    try:
+        _publish(task, args, kwargs)
         return True
     except Exception:
         if not inline_fallback:
@@ -281,23 +320,36 @@ def enqueue(
             return False
         logger.exception("Could not enqueue %s; running inline as a fallback", description)
 
+    # Sync caller, no loop: the Celery wrapper's own asyncio.run is safe here.
+    result = task.apply(args=args, kwargs=kwargs)
+    if result.failed():
+        logger.error("Inline fallback for %s also failed", description)
+    return False
+
+
+async def _enqueue_in_background(
+    task: Any,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    description: str,
+    inline_fallback: bool,
+) -> bool:
+    """Publish off-loop; on failure run the inline fallback on *this* loop."""
     try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
+        await asyncio.to_thread(_publish, task, args, kwargs)
+        return True
+    except Exception:
+        if not inline_fallback:
+            logger.exception("Could not enqueue %s; skipping", description)
+            return False
+        logger.exception("Could not enqueue %s; running inline as a fallback", description)
 
-    if loop is None:
-        # Sync caller, no loop: the Celery wrapper's own asyncio.run is safe here.
-        result = task.apply(args=args, kwargs=kwargs)
-        if result.failed():
-            logger.error("Inline fallback for %s also failed", description)
-        return False
-
+    # Back on the caller's event loop here (``to_thread`` only ran the publish
+    # in the thread), so the async body shares the app's engine and loop.
     body = INLINE_BODIES.get(getattr(task, "name", ""))
     if body is None:
         logger.error("No inline body for %s; skipping inline fallback", description)
         return False
-    bg = loop.create_task(body(*args, **kwargs), name=f"inline fallback: {description}")
-    _inline_tasks.add(bg)
-    bg.add_done_callback(_inline_done(description))
+    await body(*args, **kwargs)
     return False

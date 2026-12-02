@@ -279,6 +279,13 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
         )
 
     reported = date.today()
+    # Score what the Numeric(12, 2) column will store, so the worker's re-score
+    # (which reads the stored value) agrees with this one.
+    estimated_damage = (
+        payload.estimated_damage.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if payload.estimated_damage is not None
+        else None
+    )
     prior = await _prior_claims_count(
         db, policy.customer_id, reported - timedelta(days=365)
     )
@@ -286,7 +293,7 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
         policy_effective=policy.effective_date,
         incident_date=payload.incident_date,
         reported_date=reported,
-        estimated_damage=payload.estimated_damage,
+        estimated_damage=estimated_damage,
         prior_claims_12mo=prior,
     )
 
@@ -299,7 +306,7 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
         reported_date=reported,
         description=payload.description,
         incident_location=payload.incident_location,
-        estimated_damage=payload.estimated_damage,
+        estimated_damage=estimated_damage,
         status=ClaimStatus.submitted,
         fraud_flag=flagged,
         fraud_score=score,

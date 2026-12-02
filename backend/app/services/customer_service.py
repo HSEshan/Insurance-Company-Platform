@@ -217,12 +217,20 @@ async def update_customer(
 
     data = payload.model_dump(exclude_unset=True)
     phone = data.pop("phone", None)
+    changed_fields: set[str] = set()
     for field, value in data.items():
+        if getattr(customer, field) != value:
+            changed_fields.add(field)
         setattr(customer, field, value)
     if phone is not None and customer.user is not None:
+        old_phone = customer.user.phone
         verification_service.apply_phone_change(customer.user, phone)
+        if customer.user.phone != old_phone:
+            changed_fields.add("phone")
 
-    changed = sorted(payload.model_dump(exclude_unset=True))
+    # Only fields whose value actually changed: the claim fraud score reads
+    # these rows for "phone/address recently changed" (claim_service).
+    changed = sorted(changed_fields)
     if changed:
         # Field names only, never values (address, DL number, DOB are PII).
         await audit_service.record(

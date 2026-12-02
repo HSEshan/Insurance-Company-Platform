@@ -269,3 +269,34 @@ def test_enqueue_queues_task() -> None:
 
 def test_score_claim_fraud_task_registered() -> None:
     assert tasks.score_claim_fraud.name == "app.workers.tasks.score_claim_fraud"
+
+
+async def test_submit_endpoint_enqueues_scoring_after_commit(monkeypatch) -> None:
+    from app.api.v1.endpoints import claims as claims_endpoint
+    from app.services import claim_service
+
+    order: list[str] = []
+    claim, _policy, _customer = _fixture()
+
+    async def _submit(db, actor, payload):
+        order.append("submitted")  # submit_claim commits before returning
+        return claim
+
+    async def _notes(db, c, actor):
+        return []
+
+    def _enqueue(task, *args, **kwargs):
+        order.append("enqueued")
+        assert task is tasks.score_claim_fraud
+        assert args == (str(claim.id),)
+        assert kwargs["inline_fallback"] is False
+        return True
+
+    monkeypatch.setattr(claim_service, "submit_claim", _submit)
+    monkeypatch.setattr(claim_service, "list_notes", _notes)
+    monkeypatch.setattr(claims_endpoint.claim_service, "to_read", lambda c, n=None: c)
+    monkeypatch.setattr(tasks, "enqueue", _enqueue)
+
+    await claims_endpoint.submit_claim(payload=None, current_user=None, db=None)
+
+    assert order == ["submitted", "enqueued"]

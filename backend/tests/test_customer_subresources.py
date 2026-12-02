@@ -405,3 +405,42 @@ async def test_customer_create_and_update_are_audited_without_values(
         "actor": agent,
         "new_value": {"fields": ["city"]},
     }
+
+
+async def test_customer_update_audits_only_changed_fields(monkeypatch) -> None:
+    """Resending unchanged values must not read as a phone/address change."""
+    from app.schemas.customer import CustomerUpdate
+
+    recorded: list[dict] = []
+
+    async def _record(db, **kwargs):
+        recorded.append(kwargs)
+
+    user = make_user(role=UserRole.customer)
+    user.phone = "+15551234567"
+    existing = _customer(user.id)
+    existing.user = user
+    existing.city = "Springfield"
+    existing.zip = "62701"
+
+    async def _get(db, customer_id):
+        return existing
+
+    monkeypatch.setattr(audit_service, "record", _record)
+    monkeypatch.setattr(customer_service, "get_customer", _get)
+    db = _AuditSession()
+
+    # Same phone, same city, new zip: only ``zip`` is audited.
+    await customer_service.update_customer(
+        db,
+        existing.id,
+        CustomerUpdate(phone="+15551234567", city="Springfield", zip="62702"),
+        actor=user,
+    )
+    # Nothing changed: no audit row.
+    await customer_service.update_customer(
+        db, existing.id, CustomerUpdate(city="Springfield"), actor=user
+    )
+
+    (updated,) = recorded
+    assert updated["new_value"] == {"fields": ["zip"]}

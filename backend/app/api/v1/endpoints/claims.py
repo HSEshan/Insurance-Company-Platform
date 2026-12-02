@@ -130,8 +130,7 @@ async def get_claim(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.get_claim(db, claim_id)
-    await claim_service.assert_claim_access(db, claim, current_user)
+    claim = await claim_service.get_claim_for(db, claim_id, current_user)
     notes = await claim_service.list_notes(db, claim, current_user)
     return ok(claim_service.to_read(claim, notes))
 
@@ -310,7 +309,7 @@ async def pay_claim(
 )
 async def close_claim(
     claim_id: uuid.UUID,
-    _: User = Depends(
+    current_user: User = Depends(
         require_roles(
             UserRole.agent,
             UserRole.adjuster,
@@ -320,7 +319,7 @@ async def close_claim(
     ),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.close_claim(db, claim_id)
+    claim = await claim_service.close_claim(db, claim_id, current_user)
     return ok(claim_service.to_read(claim))
 
 
@@ -336,8 +335,7 @@ async def get_notes(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.get_claim(db, claim_id)
-    await claim_service.assert_claim_access(db, claim, current_user)
+    claim = await claim_service.get_claim_for(db, claim_id, current_user)
     notes = await claim_service.list_notes(db, claim, current_user)
     return ok([ClaimNoteRead.model_validate(n) for n in notes])
 

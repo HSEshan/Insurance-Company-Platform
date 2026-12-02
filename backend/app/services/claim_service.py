@@ -55,9 +55,11 @@ _CLAIM_TYPES_BY_POLICY: dict[PolicyType, set[ClaimType]] = {
     PolicyType.life: {ClaimType.life_death_benefit},
 }
 
-_STAFF_VIEWERS = {
+# Staff who may open any claim. Adjusters are deliberately absent: specs.md
+# §10 "Authorization" limits them to claims assigned to them, the same scope
+# ``list_claims`` applies to the claims list.
+_UNSCOPED_CLAIM_VIEWERS = {
     UserRole.agent,
-    UserRole.adjuster,
     UserRole.manager,
     UserRole.super_admin,
 }
@@ -138,13 +140,27 @@ async def get_claim(db: AsyncSession, claim_id: uuid.UUID) -> Claim:
 
 
 async def assert_claim_access(db: AsyncSession, claim: Claim, actor: User) -> None:
-    if actor.role in _STAFF_VIEWERS:
+    """Can ``actor`` see ``claim`` at all? Mirrors the scope of ``list_claims``."""
+    if actor.role in _UNSCOPED_CLAIM_VIEWERS:
+        return
+    if actor.role == UserRole.adjuster and claim.adjuster_id == actor.id:
         return
     if actor.role == UserRole.customer:
         customer = await db.scalar(select(Customer).where(Customer.user_id == actor.id))
         if customer is not None and customer.id == claim.customer_id:
             return
     raise ForbiddenError("You do not have access to this claim.")
+
+
+async def get_claim_for(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
+    """Load a claim and enforce ``assert_claim_access`` before anything else.
+
+    Every claim-by-id read or write goes through here, so the scope check runs
+    before status checks (a 409 would otherwise reveal another claim's status).
+    """
+    claim = await get_claim(db, claim_id)
+    await assert_claim_access(db, claim, actor)
+    return claim
 
 
 async def list_claims(
@@ -341,7 +357,7 @@ async def assign_claim(
 
 
 async def start_investigation(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status not in {
         ClaimStatus.assigned,
         ClaimStatus.info_requested,
@@ -369,7 +385,7 @@ def _assert_adjuster_or_manager(claim: Claim, actor: User) -> None:
 async def request_info(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, message: str
 ) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status not in {ClaimStatus.investigating, ClaimStatus.assigned}:
         raise AppError(
             f"Cannot request info for claim in status '{claim.status}'.",
@@ -406,7 +422,7 @@ async def request_info(
 async def approve_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimApprove
 ) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status not in {
         ClaimStatus.investigating,
         ClaimStatus.info_requested,
@@ -464,7 +480,7 @@ async def approve_claim(
 async def reject_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimReject
 ) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status not in {
         ClaimStatus.investigating,
         ClaimStatus.info_requested,
@@ -517,8 +533,7 @@ async def reject_claim(
 async def dispute_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, reason: str
 ) -> Claim:
-    claim = await get_claim(db, claim_id)
-    await assert_claim_access(db, claim, actor)
+    claim = await get_claim_for(db, claim_id, actor)
     if actor.role != UserRole.customer and actor.role != UserRole.super_admin:
         raise ForbiddenError("Only the customer can dispute a rejection.")
     if claim.status != ClaimStatus.rejected:
@@ -562,7 +577,7 @@ async def resolve_dispute(
     actor: User,
     payload: ClaimResolveDispute,
 ) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status != ClaimStatus.disputed:
         raise AppError(
             "Claim is not in disputed status.",
@@ -616,7 +631,7 @@ async def resolve_dispute(
 
 
 async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status != ClaimStatus.approved:
         raise AppError(
             "Only approved claims can be paid.",
@@ -669,8 +684,8 @@ async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim
     return claim
 
 
-async def close_claim(db: AsyncSession, claim_id: uuid.UUID) -> Claim:
-    claim = await get_claim(db, claim_id)
+async def close_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
+    claim = await get_claim_for(db, claim_id, actor)
     if claim.status not in {ClaimStatus.paid, ClaimStatus.rejected}:
         raise AppError(
             "Only paid or finally rejected claims can be closed.",
@@ -696,7 +711,7 @@ async def list_notes(
 async def add_note(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimNoteCreate
 ) -> ClaimNote:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim_for(db, claim_id, actor)
     _assert_adjuster_or_manager(claim, actor)
     visible = payload.is_visible_to_customer or payload.note_type in {
         ClaimNoteType.customer_facing,

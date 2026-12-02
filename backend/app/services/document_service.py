@@ -113,8 +113,7 @@ async def assert_owner_access(
     customer who cannot see a claim cannot see or add its documents either.
     """
     if owner_type == DocumentOwnerType.claim:
-        claim = await claim_service.get_claim(db, owner_id)
-        await claim_service.assert_claim_access(db, claim, actor)
+        await claim_service.get_claim_for(db, owner_id, actor)
     elif owner_type == DocumentOwnerType.policy:
         policy = await policy_service.get_policy(db, owner_id)
         await policy_service.assert_policy_access(db, policy, actor)

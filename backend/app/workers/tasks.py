@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from app.core.database import AsyncSessionLocal, engine
@@ -250,6 +252,36 @@ async def drain_inline_tasks(timeout: float | None = None) -> None:
             return
 
 
+# Dedicated threads for broker publishes from async code. Not the loop's default
+# executor: that one is shared with asyncpg's DNS lookups, so publishes hung on
+# a dead Redis could starve database connects. Created lazily and recreated
+# after ``shutdown_publish_executor`` (tests run the app lifespan repeatedly).
+PUBLISH_EXECUTOR_WORKERS = 2
+PUBLISH_THREAD_PREFIX = "enqueue-publish"
+_publish_executor: ThreadPoolExecutor | None = None
+_publish_executor_lock = threading.Lock()
+
+
+def _get_publish_executor() -> ThreadPoolExecutor:
+    global _publish_executor
+    with _publish_executor_lock:
+        if _publish_executor is None:
+            _publish_executor = ThreadPoolExecutor(
+                max_workers=PUBLISH_EXECUTOR_WORKERS,
+                thread_name_prefix=PUBLISH_THREAD_PREFIX,
+            )
+        return _publish_executor
+
+
+def shutdown_publish_executor() -> None:
+    """Drop queued publishes and don't wait for hung ones (API shutdown)."""
+    global _publish_executor
+    with _publish_executor_lock:
+        executor, _publish_executor = _publish_executor, None
+    if executor is not None:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
 def _publish(task: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
     # Fire-and-forget: nothing reads these results, and ignore_result skips
     # the result-backend subscribe that ``delay()`` does first (20 retries
@@ -285,8 +317,8 @@ def enqueue(
     Inside a running event loop (FastAPI endpoints, or a task body under
     ``_run``) the broker publish is blocking socket I/O that can take seconds
     when Redis is down, so it must not run on the loop. ``enqueue`` instead
-    starts a tracked background task on that loop which awaits the publish in a
-    worker thread and returns ``None`` immediately (outcome not yet known). If
+    starts a tracked background task on that loop which awaits the publish on a
+    small dedicated thread pool and returns ``None`` immediately (outcome not yet known). If
     the publish fails, that background coroutine — which resumes on the
     caller's loop, not in the thread — runs the inline fallback there. The
     fallback cannot use ``task.apply()``: the Celery wrapper calls
@@ -337,7 +369,8 @@ async def _enqueue_in_background(
 ) -> bool:
     """Publish off-loop; on failure run the inline fallback on *this* loop."""
     try:
-        await asyncio.to_thread(_publish, task, args, kwargs)
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(_get_publish_executor(), _publish, task, args, kwargs)
         return True
     except Exception:
         if not inline_fallback:
@@ -345,7 +378,7 @@ async def _enqueue_in_background(
             return False
         logger.exception("Could not enqueue %s; running inline as a fallback", description)
 
-    # Back on the caller's event loop here (``to_thread`` only ran the publish
+    # Back on the caller's event loop here (the executor only ran the publish
     # in the thread), so the async body shares the app's engine and loop.
     body = INLINE_BODIES.get(getattr(task, "name", ""))
     if body is None:

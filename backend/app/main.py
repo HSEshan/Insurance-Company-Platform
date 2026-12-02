@@ -36,6 +36,8 @@ async def lifespan(app: FastAPI):
     yield
     # Let PDFs/emails that fell back to running inline (broker down) finish.
     await worker_tasks.drain_inline_tasks(timeout=10)
+    # A publish hung on a dead Redis must not hold container stop for minutes.
+    worker_tasks.shutdown_publish_executor()
     await redis_client.aclose()
 
 

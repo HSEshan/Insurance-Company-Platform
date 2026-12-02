@@ -265,3 +265,42 @@ async def test_successful_publish_in_loop_runs_no_fallback(
     task.apply_async.assert_called_once()
     assert task.apply_async.call_args.kwargs["ignore_result"] is True
     assert calls == []
+
+
+async def test_publish_runs_on_dedicated_executor_threads() -> None:
+    import threading
+
+    names: list[str] = []
+    task = MagicMock()
+    task.apply_async.side_effect = lambda *a, **k: names.append(
+        threading.current_thread().name
+    )
+
+    tasks.enqueue(task, "a", description="one", inline_fallback=False)
+    await tasks.drain_inline_tasks()
+
+    assert names and names[0].startswith(tasks.PUBLISH_THREAD_PREFIX)
+
+
+async def test_shutdown_publish_executor_does_not_wait_and_is_recreated() -> None:
+    import threading
+    import time
+
+    release = threading.Event()
+    task = MagicMock()
+    task.apply_async.side_effect = lambda *a, **k: release.wait(5)
+
+    tasks.enqueue(task, "a", description="hung", inline_fallback=False)
+    await asyncio.sleep(0.05)  # publish is now blocked in its thread
+
+    start = time.monotonic()
+    tasks.shutdown_publish_executor()
+    assert time.monotonic() - start < 0.5
+    release.set()
+    await tasks.drain_inline_tasks(timeout=2)
+
+    # A later enqueue gets a fresh executor.
+    ok = MagicMock()
+    tasks.enqueue(ok, "b", description="after", inline_fallback=False)
+    await tasks.drain_inline_tasks(timeout=2)
+    ok.apply_async.assert_called_once()

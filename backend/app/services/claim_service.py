@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
+from app.models.audit import AuditLog
 from app.models.billing import Payment
 from app.models.claim import Claim, ClaimNote
 from app.models.customer import Customer
@@ -40,6 +42,14 @@ from app.services import audit_service, notification_service
 
 LARGE_CLAIM_THRESHOLD = Decimal("10000")
 FRAUD_FLAG_THRESHOLD = Decimal("0.7")
+FRAUD_NOTE_PREFIX = "Fraud scoring signals: "
+# specs.md §6.5 "Claimant phone/address recently changed": a change within this
+# many days before the claim was submitted counts as recent (same window as the
+# policy-inception signal).
+CONTACT_CHANGE_WINDOW_DAYS = 30
+_CONTACT_FIELDS = frozenset(
+    {"phone", "address_line1", "address_line2", "city", "state", "zip", "country"}
+)
 
 _CLAIM_TYPES_BY_POLICY: dict[PolicyType, set[ClaimType]] = {
     PolicyType.auto: {
@@ -76,8 +86,14 @@ def score_claim_fraud(
     reported_date: date,
     estimated_damage: Decimal | None,
     prior_claims_12mo: int,
+    contact_changed_recently: bool = False,
 ) -> tuple[Decimal, bool, list[str]]:
-    """Rule-based fraud score in ``[0, 1]``. Returns (score, flag, signals)."""
+    """Rule-based fraud score in ``[0, 1]``. Returns (score, flag, signals).
+
+    ``contact_changed_recently`` needs an audit-log lookup, so the synchronous
+    score at submit leaves it ``False``; the ``score_claim_fraud`` worker task
+    (``rescore_claim_fraud``) fills it in.
+    """
     signals: list[str] = []
     score = Decimal("0")
 
@@ -93,6 +109,12 @@ def score_claim_fraud(
     if estimated_damage is not None and estimated_damage >= Decimal("50000"):
         score += Decimal("0.20")
         signals.append("High estimated damage (≥ $50,000)")
+    if contact_changed_recently:
+        score += Decimal("0.15")
+        signals.append(
+            f"Claimant phone or address changed within {CONTACT_CHANGE_WINDOW_DAYS} "
+            "days before the claim"
+        )
 
     score = min(score, Decimal("1")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
     return score, score >= FRAUD_FLAG_THRESHOLD, signals
@@ -291,7 +313,7 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
                 claim_id=claim.id,
                 author_id=None,
                 note_type=ClaimNoteType.system,
-                body="Fraud scoring signals: " + "; ".join(signals),
+                body=FRAUD_NOTE_PREFIX + "; ".join(signals),
                 is_visible_to_customer=False,
             )
         )
@@ -313,6 +335,153 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
     if notif:
         notification_service.queue_email(notif.id)
     return claim
+
+
+def contact_change_in_audit(rows: list[AuditLog]) -> bool:
+    """True if any audit row records a real phone or address change.
+
+    Reads ``customer.updated`` rows (field names only, see ``customer_service``)
+    and ``user.phone_verified`` rows (masked old/new numbers). Verifying the
+    number already on file, or adding a first number, is not a change.
+    """
+    for row in rows:
+        if row.action == "customer.updated":
+            fields = (row.new_value or {}).get("fields") or []
+            if _CONTACT_FIELDS.intersection(fields):
+                return True
+        elif row.action == "user.phone_verified":
+            old = (row.old_value or {}).get("phone")
+            new = (row.new_value or {}).get("phone")
+            if old and new and old != new:
+                return True
+    return False
+
+
+async def _contact_changed_recently(
+    db: AsyncSession, customer: Customer, *, until: datetime
+) -> bool:
+    since = until - timedelta(days=CONTACT_CHANGE_WINDOW_DAYS)
+    rows = await db.scalars(
+        select(AuditLog).where(
+            or_(
+                and_(
+                    AuditLog.entity_type == "customer",
+                    AuditLog.entity_id == customer.id,
+                    AuditLog.action == "customer.updated",
+                ),
+                and_(
+                    AuditLog.entity_type == "user",
+                    AuditLog.entity_id == customer.user_id,
+                    AuditLog.action == "user.phone_verified",
+                ),
+            ),
+            AuditLog.created_at >= since,
+            AuditLog.created_at <= until,
+        )
+    )
+    return contact_change_in_audit(list(rows.all()))
+
+
+@dataclass(frozen=True)
+class FraudRescore:
+    claim_number: str
+    score: Decimal
+    flagged: bool
+    signals: list[str]
+    changed: bool
+
+
+async def rescore_claim_fraud(
+    db: AsyncSession, claim_id: uuid.UUID
+) -> FraudRescore | None:
+    """Full rule-based fraud score for one claim (specs §6.5, §9 ``score_claim_fraud``).
+
+    Runs in the worker after submit and replaces the provisional synchronous
+    score. Idempotent: every input is fixed as of the claim's submission
+    (claims filed before it, contact changes before it), so re-running gives the
+    same result and only rewrites the score and the system signals note.
+    """
+    claim = await db.scalar(select(Claim).where(Claim.id == claim_id))
+    if claim is None:
+        return None
+    policy = await db.scalar(select(Policy).where(Policy.id == claim.policy_id))
+    customer = await db.scalar(select(Customer).where(Customer.id == claim.customer_id))
+    if policy is None or customer is None:
+        return None
+
+    submitted_at = claim.created_at
+    prior = int(
+        await db.scalar(
+            select(func.count(Claim.id)).where(
+                Claim.customer_id == claim.customer_id,
+                Claim.id != claim.id,
+                Claim.created_at < submitted_at,
+                Claim.incident_date >= claim.reported_date - timedelta(days=365),
+            )
+        )
+        or 0
+    )
+    contact_changed = await _contact_changed_recently(db, customer, until=submitted_at)
+    score, flagged, signals = score_claim_fraud(
+        policy_effective=policy.effective_date,
+        incident_date=claim.incident_date,
+        reported_date=claim.reported_date,
+        estimated_damage=claim.estimated_damage,
+        prior_claims_12mo=prior,
+        contact_changed_recently=contact_changed,
+    )
+
+    old_score, old_flag = claim.fraud_score, claim.fraud_flag
+    changed = old_score != score or old_flag != flagged
+    claim.fraud_score = score
+    claim.fraud_flag = flagged
+
+    note = await db.scalar(
+        select(ClaimNote)
+        .where(
+            ClaimNote.claim_id == claim.id,
+            ClaimNote.author_id.is_(None),
+            ClaimNote.note_type == ClaimNoteType.system,
+            ClaimNote.body.startswith(FRAUD_NOTE_PREFIX),
+        )
+        .order_by(ClaimNote.created_at)
+        .limit(1)
+    )
+    body = FRAUD_NOTE_PREFIX + ("; ".join(signals) if signals else "none")
+    if note is not None:
+        if note.body != body:
+            note.body = body
+    elif signals:
+        db.add(
+            ClaimNote(
+                claim_id=claim.id,
+                author_id=None,
+                note_type=ClaimNoteType.system,
+                body=body,
+                is_visible_to_customer=False,
+            )
+        )
+
+    if changed:
+        await audit_service.record(
+            db,
+            action="claim.fraud_rescored",
+            entity_type="claim",
+            entity_id=claim.id,
+            old_value={
+                "fraud_score": str(old_score) if old_score is not None else None,
+                "fraud_flag": old_flag,
+            },
+            new_value={"fraud_score": str(score), "fraud_flag": flagged},
+        )
+    await db.commit()
+    return FraudRescore(
+        claim_number=claim.claim_number,
+        score=score,
+        flagged=flagged,
+        signals=signals,
+        changed=changed,
+    )
 
 
 async def assign_claim(

@@ -167,16 +167,55 @@ def process_payment(payment_id: str) -> dict[str, str | None]:
     }
 
 
-def enqueue(task, *args, description: str, **kwargs) -> None:
+@celery_app.task(name="app.workers.tasks.score_claim_fraud")
+def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
+    """Full rule-based fraud scoring after ``claim.submitted`` (specs §6.5, §9).
+
+    Replaces the provisional score computed synchronously at submit. Idempotent:
+    safe to retry or run again later.
+    """
+    from app.services import claim_service
+
+    result = _run(
+        lambda: _with_session(claim_service.rescore_claim_fraud, uuid.UUID(claim_id))
+    )
+    if result is None:
+        logger.warning("Fraud scoring task: claim %s not found", claim_id)
+        return None
+    logger.info(
+        "Fraud score for %s: %s (flag=%s, changed=%s)",
+        result.claim_number,
+        result.score,
+        result.flagged,
+        result.changed,
+    )
+    return {
+        "claim_id": claim_id,
+        "fraud_score": str(result.score),
+        "fraud_flag": result.flagged,
+        "signals": result.signals,
+        "changed": result.changed,
+    }
+
+
+def enqueue(
+    task, *args, description: str, inline_fallback: bool = True, **kwargs
+) -> bool:
     """Send a task to the broker; fall back to running it inline if Redis is down.
 
     PDF generation and similar side effects must not fail the HTTP request when
     the worker stack is unavailable — the portfolio demo should still bind a
-    policy on a laptop with only ``backend`` running.
+    policy on a laptop with only ``backend`` running. With
+    ``inline_fallback=False`` a broker failure is only logged (the caller
+    already has a usable result). Returns whether the task was queued.
     """
     try:
         task.delay(*args, **kwargs)
+        return True
     except Exception:
+        if not inline_fallback:
+            logger.exception("Could not enqueue %s; skipping", description)
+            return False
         logger.exception(
             "Could not enqueue %s; running inline as a fallback", description
         )
@@ -184,3 +223,4 @@ def enqueue(task, *args, description: str, **kwargs) -> None:
             task.apply(args=args, kwargs=kwargs)
         except Exception:
             logger.exception("Inline fallback for %s also failed", description)
+    return False

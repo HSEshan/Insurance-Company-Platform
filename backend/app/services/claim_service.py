@@ -155,8 +155,15 @@ async def next_claim_number(db: AsyncSession) -> str:
     return build_claim_number(datetime.now(UTC).year, seq)
 
 
-async def get_claim(db: AsyncSession, claim_id: uuid.UUID) -> Claim:
-    claim = await db.scalar(select(Claim).where(Claim.id == claim_id))
+async def get_claim(
+    db: AsyncSession, claim_id: uuid.UUID, *, for_update: bool = False
+) -> Claim:
+    stmt = select(Claim).where(Claim.id == claim_id)
+    if for_update:
+        # Row lock held until the caller commits; populate_existing so a copy
+        # already in the session is refreshed with the locked row's values.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    claim = await db.scalar(stmt)
     if claim is None:
         raise NotFoundError("Claim not found.", code="CLAIM_NOT_FOUND")
     return claim
@@ -175,13 +182,16 @@ async def assert_claim_access(db: AsyncSession, claim: Claim, actor: User) -> No
     raise ForbiddenError("You do not have access to this claim.")
 
 
-async def get_claim_for(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
+async def get_claim_for(
+    db: AsyncSession, claim_id: uuid.UUID, actor: User, *, for_update: bool = False
+) -> Claim:
     """Load a claim and enforce ``assert_claim_access`` before anything else.
 
     Every claim-by-id read or write goes through here, so the scope check runs
     before status checks (a 409 would otherwise reveal another claim's status).
+    ``for_update`` takes ``SELECT ... FOR UPDATE`` on the claim row (decisions).
     """
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim(db, claim_id, for_update=for_update)
     await assert_claim_access(db, claim, actor)
     return claim
 
@@ -426,8 +436,9 @@ async def rescore_claim_fraud(
     (claims filed before it, contact changes before it), so re-running gives the
     same result and only rewrites the score and the system signals note.
     """
-    # Lock the row so a decision committed while we score is seen here (we
-    # then skip) or waits for our commit, rather than being overwritten.
+    # Lock the row. Decisions (approve / reject / resolve_dispute) lock it too,
+    # before their status check, so either the decision commits first and we
+    # skip, or it waits for our commit and decides on the new score.
     claim = await db.scalar(select(Claim).where(Claim.id == claim_id).with_for_update())
     if claim is None:
         return None
@@ -633,7 +644,9 @@ async def request_info(
 async def approve_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimApprove
 ) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    # Lock before the status check: a fraud re-score in flight either finishes
+    # first (we decide on its score) or sees our decided status and skips.
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status not in {
         ClaimStatus.investigating,
         ClaimStatus.info_requested,
@@ -691,7 +704,9 @@ async def approve_claim(
 async def reject_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimReject
 ) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    # Lock before the status check: a fraud re-score in flight either finishes
+    # first (we decide on its score) or sees our decided status and skips.
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status not in {
         ClaimStatus.investigating,
         ClaimStatus.info_requested,
@@ -788,7 +803,9 @@ async def resolve_dispute(
     actor: User,
     payload: ClaimResolveDispute,
 ) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    # Lock before the status check: a fraud re-score in flight either finishes
+    # first (we decide on its score) or sees our decided status and skips.
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status != ClaimStatus.disputed:
         raise AppError(
             "Claim is not in disputed status.",

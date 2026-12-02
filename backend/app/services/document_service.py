@@ -130,12 +130,14 @@ async def _assert_customer_access(
     customer = await db.scalar(select(Customer).where(Customer.id == customer_id))
     if customer is None:
         raise NotFoundError("Customer not found.", code="CUSTOMER_NOT_FOUND")
-    if actor.role in {
-        UserRole.agent,
-        UserRole.adjuster,
-        UserRole.manager,
-        UserRole.super_admin,
-    }:
+    if actor.role in {UserRole.agent, UserRole.manager, UserRole.super_admin}:
+        return
+    # Adjusters only see a customer's documents while working one of that
+    # customer's claims (specs.md §10 "Authorization", HIPAA-adjacent minimum
+    # necessary access).
+    if actor.role == UserRole.adjuster and await policy_service.adjuster_has_assigned_claim(
+        db, actor.id, customer_id=customer.id
+    ):
         return
     if actor.role == UserRole.customer and customer.user_id == actor.id:
         return

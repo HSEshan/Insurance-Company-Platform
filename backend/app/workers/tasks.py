@@ -204,6 +204,15 @@ def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
     }
 
 
+# Publish retry policy for ``enqueue`` only (Celery's default is 3 retries);
+# worker/beat publishes keep the default resilience.
+ENQUEUE_RETRY_POLICY = {
+    "max_retries": 1,
+    "interval_start": 0,
+    "interval_step": 0.2,
+    "interval_max": 0.2,
+}
+
 # Async bodies that ``enqueue`` may run directly on a caller's event loop when
 # the broker is down. Only tasks enqueued with ``inline_fallback=True`` need one.
 INLINE_BODIES: dict[str, Callable[..., Coroutine[Any, Any, Any]]] = {
@@ -256,7 +265,15 @@ def enqueue(
     disposes it. Callers commit before enqueueing, so the body sees the rows.
     """
     try:
-        task.delay(*args, **kwargs)
+        # Fire-and-forget: nothing reads these results, and ignore_result skips
+        # the result-backend subscribe that ``delay()`` does first (20 retries
+        # 1s apart when Redis is down). One quick publish retry, then fall back.
+        task.apply_async(
+            args=args,
+            kwargs=kwargs,
+            ignore_result=True,
+            retry_policy=ENQUEUE_RETRY_POLICY,
+        )
         return True
     except Exception:
         if not inline_fallback:

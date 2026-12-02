@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -48,7 +49,7 @@ def broker_down(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["delivered"].append(notification_id)
         return True
 
-    monkeypatch.setattr(tasks.send_notification_email, "delay", _broker_down)
+    monkeypatch.setattr(tasks.send_notification_email, "apply_async", _broker_down)
     monkeypatch.setattr(notification_service, "deliver_email", _deliver)
     monkeypatch.setattr(tasks, "AsyncSessionLocal", _FakeSession)
     monkeypatch.setattr(tasks, "engine", state["engine"])
@@ -157,9 +158,20 @@ async def test_no_inline_fallback_still_skips_inside_loop(
     assert broker_down["delivered"] == []
 
 
-def test_broker_publish_wait_is_bounded() -> None:
+def test_enqueue_publish_wait_is_bounded() -> None:
+    """Connect timeout is global; the fast-fail retry policy is per call."""
     conf = celery_app.conf
     assert conf.broker_transport_options["socket_connect_timeout"] <= 2
-    assert conf.redis_socket_connect_timeout <= 2
-    assert conf.task_publish_retry_policy["max_retries"] <= 1
-    assert conf.result_backend_transport_options["retry_policy"]["max_retries"] <= 1
+    assert conf.broker_connection_timeout <= 2
+    # Worker/beat keep Celery's default publish and result-store retries.
+    assert "task_publish_retry_policy" not in conf.changes
+    assert "result_backend_transport_options" not in conf.changes
+
+    task = MagicMock()
+    assert tasks.enqueue(task, "abc", description="email") is True
+
+    task.delay.assert_not_called()
+    _, options = task.apply_async.call_args
+    assert options["args"] == ("abc",)
+    assert options["ignore_result"] is True  # no result-backend subscribe
+    assert options["retry_policy"]["max_retries"] <= 1

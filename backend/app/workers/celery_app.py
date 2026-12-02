@@ -7,14 +7,6 @@ from celery.schedules import crontab
 
 from app.core.config import settings
 
-# One retry, 0.2s apart: bounds how long a publish can block when Redis is down.
-_FAST_FAIL_RETRY = {
-    "max_retries": 1,
-    "interval_start": 0,
-    "interval_step": 0.2,
-    "interval_max": 0.2,
-}
-
 celery_app = Celery(
     "insureco",
     broker=settings.celery_broker_url,
@@ -33,15 +25,11 @@ celery_app.conf.update(
     # Prefer visibility over fire-and-forget while demos are short-lived.
     task_track_started=True,
     worker_prefetch_multiplier=1,
-    # The API publishes from inside its event loop, so a down/unreachable Redis
-    # must fail fast and let ``enqueue`` fall back instead of stalling requests.
-    # ``delay()`` first subscribes to the result backend (default: 20 retries
-    # 1s apart, ~60s against an unreachable host), then publishes to the broker.
+    # Bound each broker connect attempt (default: OS TCP timeout, minutes against
+    # an unreachable host). Retry counts stay at their defaults here; the API's
+    # fast-fail publish policy is applied per call in ``tasks.enqueue``.
     broker_connection_timeout=2,
     broker_transport_options={"socket_connect_timeout": 2},
-    redis_socket_connect_timeout=2,
-    result_backend_transport_options={"retry_policy": _FAST_FAIL_RETRY},
-    task_publish_retry_policy=_FAST_FAIL_RETRY,
     beat_schedule={
         # Specs §9 — times are UTC; fine for a local portfolio demo.
         "check-overdue-premiums": {

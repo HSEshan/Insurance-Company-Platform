@@ -251,7 +251,7 @@ async def test_rescore_missing_claim_is_noop() -> None:
 # --------------------------------------------------------------------------- #
 def test_enqueue_without_inline_fallback_never_runs_inline() -> None:
     task = MagicMock()
-    task.delay.side_effect = ConnectionError("redis down")
+    task.apply_async.side_effect = ConnectionError("redis down")
 
     queued = tasks.enqueue(
         task, "abc", description="fraud scoring", inline_fallback=False
@@ -264,7 +264,8 @@ def test_enqueue_without_inline_fallback_never_runs_inline() -> None:
 def test_enqueue_queues_task() -> None:
     task = MagicMock()
     assert tasks.enqueue(task, "abc", description="fraud scoring") is True
-    task.delay.assert_called_once_with("abc")
+    task.apply_async.assert_called_once()
+    assert task.apply_async.call_args.kwargs["args"] == ("abc",)
 
 
 def test_score_claim_fraud_task_registered() -> None:

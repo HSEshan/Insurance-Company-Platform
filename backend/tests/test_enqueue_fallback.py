@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+import weakref
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -304,3 +305,37 @@ async def test_shutdown_publish_executor_does_not_wait_and_is_recreated() -> Non
     tasks.enqueue(ok, "b", description="after", inline_fallback=False)
     await tasks.drain_inline_tasks(timeout=2)
     ok.apply_async.assert_called_once()
+
+
+async def test_inline_fallbacks_are_capped_per_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    limit = 2
+    monkeypatch.setattr(tasks, "INLINE_FALLBACK_LIMIT", limit)
+    monkeypatch.setattr(tasks, "_inline_semaphores", weakref.WeakKeyDictionary())
+    release = asyncio.Event()
+    state = {"running": 0, "peak": 0, "done": 0}
+
+    async def _body(notification_id: str) -> bool:
+        state["running"] += 1
+        state["peak"] = max(state["peak"], state["running"])
+        await release.wait()
+        state["running"] -= 1
+        state["done"] += 1
+        return True
+
+    monkeypatch.setattr(tasks.send_notification_email, "apply_async", _broker_down)
+    monkeypatch.setitem(tasks.INLINE_BODIES, tasks.send_notification_email.name, _body)
+
+    for i in range(limit + 2):
+        tasks.enqueue(tasks.send_notification_email, f"n{i}", description="email")
+    for _ in range(100):  # let every publish fail and the bodies queue up
+        if state["running"] == limit:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+    assert state["running"] == limit
+    assert state["peak"] == limit
+
+    release.set()
+    await tasks.drain_inline_tasks()
+    assert state["peak"] == limit
+    assert state["done"] == limit + 2

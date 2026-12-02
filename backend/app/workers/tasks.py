@@ -10,6 +10,7 @@ import asyncio
 import logging
 import threading
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -243,6 +244,24 @@ INLINE_BODIES: dict[str, Callable[..., Coroutine[Any, Any, Any]]] = {
 # not garbage-collected mid-run.
 _inline_tasks: set[asyncio.Task[Any]] = set()
 
+# Inline fallback bodies run on the API loop and share the API's DB pool
+# (pool 5 + overflow 10). Cap how many run at once per loop so a burst while
+# Redis is down queues here instead of starving request handlers of
+# connections. Publishing is not limited, only the inline bodies.
+INLINE_FALLBACK_LIMIT = 3
+_inline_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _inline_semaphore() -> asyncio.Semaphore:
+    """Return the inline-fallback semaphore for the running loop."""
+    loop = asyncio.get_running_loop()
+    sem = _inline_semaphores.get(loop)
+    if sem is None:
+        sem = _inline_semaphores[loop] = asyncio.Semaphore(INLINE_FALLBACK_LIMIT)
+    return sem
+
 
 def _inline_done(description: str) -> Callable[[asyncio.Task[Any]], None]:
     def _callback(bg: asyncio.Task[Any]) -> None:
@@ -397,5 +416,6 @@ async def _enqueue_in_background(
     if body is None:
         logger.error("No inline body for %s; skipping inline fallback", description)
         return False
-    await body(*args, **kwargs)
+    async with _inline_semaphore():
+        await body(*args, **kwargs)
     return False

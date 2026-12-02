@@ -1,0 +1,165 @@
+"""``worker_tasks.enqueue`` inline fallback when the broker is unavailable.
+
+The web app calls ``enqueue`` from async endpoints, i.e. inside a running event
+loop, where ``asyncio.run`` is not allowed. The fallback must still deliver the
+email / PDF on that loop, and must never dispose the web app's shared engine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import Any
+
+import pytest
+
+from app.services import notification_service
+from app.workers import tasks
+from app.workers.celery_app import celery_app
+
+
+class _FakeEngine:
+    def __init__(self) -> None:
+        self.disposed = 0
+
+    async def dispose(self) -> None:
+        self.disposed += 1
+
+
+class _FakeSession:
+    async def __aenter__(self) -> _FakeSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+def _broker_down(*args: Any, **kwargs: Any) -> None:
+    raise ConnectionError("redis down")
+
+
+@pytest.fixture
+def broker_down(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Broker publish fails; the email body records calls; no real DB/engine."""
+    state: dict[str, Any] = {"delivered": [], "engine": _FakeEngine()}
+
+    async def _deliver(db: object, notification_id: uuid.UUID) -> bool:
+        await asyncio.sleep(0)
+        state["delivered"].append(notification_id)
+        return True
+
+    monkeypatch.setattr(tasks.send_notification_email, "delay", _broker_down)
+    monkeypatch.setattr(notification_service, "deliver_email", _deliver)
+    monkeypatch.setattr(tasks, "AsyncSessionLocal", _FakeSession)
+    monkeypatch.setattr(tasks, "engine", state["engine"])
+    return state
+
+
+async def _settle(state: dict[str, Any], expected: int) -> None:
+    for _ in range(100):
+        if len(state["delivered"]) >= expected:
+            return
+        await asyncio.sleep(0.01)
+
+
+async def test_fallback_runs_inside_running_event_loop(broker_down: dict[str, Any]) -> None:
+    notification_id = uuid.uuid4()
+
+    queued = tasks.enqueue(
+        tasks.send_notification_email,
+        str(notification_id),
+        description="email",
+    )
+    await _settle(broker_down, 1)
+
+    assert queued is False
+    assert broker_down["delivered"] == [notification_id]
+
+
+async def test_fallback_in_web_loop_never_disposes_shared_engine(
+    broker_down: dict[str, Any],
+) -> None:
+    tasks.enqueue(tasks.send_notification_email, str(uuid.uuid4()), description="email")
+    await _settle(broker_down, 1)
+
+    assert broker_down["delivered"]
+    assert broker_down["engine"].disposed == 0
+
+
+def test_fallback_without_running_loop_runs_synchronously(
+    broker_down: dict[str, Any],
+) -> None:
+    notification_id = uuid.uuid4()
+
+    queued = tasks.enqueue(
+        tasks.send_notification_email, str(notification_id), description="email"
+    )
+
+    assert queued is False
+    assert broker_down["delivered"] == [notification_id]
+    # A sync caller gets its own short-lived loop, so disposing is correct there.
+    assert broker_down["engine"].disposed == 1
+
+
+def test_worker_run_waits_for_inline_fallbacks_before_disposing(
+    broker_down: dict[str, Any],
+) -> None:
+    """A task body (e.g. the overdue sweep) that queues email inside ``_run``."""
+    notification_id = uuid.uuid4()
+    order: list[str] = []
+
+    class _OrderedEngine(_FakeEngine):
+        async def dispose(self) -> None:
+            order.append(f"dispose after {len(broker_down['delivered'])} emails")
+
+    tasks.engine = _OrderedEngine()  # monkeypatch fixture restores it
+
+    async def _sweep() -> None:
+        notification_service.queue_email(notification_id)
+
+    tasks._run(_sweep)
+
+    assert broker_down["delivered"] == [notification_id]
+    assert order == ["dispose after 1 emails"]
+
+
+async def test_drain_inline_tasks_awaits_pending_fallbacks(
+    broker_down: dict[str, Any],
+) -> None:
+    tasks.enqueue(tasks.send_notification_email, str(uuid.uuid4()), description="email")
+
+    await tasks.drain_inline_tasks()
+
+    assert len(broker_down["delivered"]) == 1
+
+
+def test_pdf_tasks_have_inline_bodies() -> None:
+    for task in (
+        tasks.send_notification_email,
+        tasks.generate_policy_declaration,
+        tasks.generate_claim_decision_letter,
+    ):
+        assert task.name in tasks.INLINE_BODIES
+
+
+async def test_no_inline_fallback_still_skips_inside_loop(
+    broker_down: dict[str, Any],
+) -> None:
+    queued = tasks.enqueue(
+        tasks.send_notification_email,
+        str(uuid.uuid4()),
+        description="email",
+        inline_fallback=False,
+    )
+    await asyncio.sleep(0.05)
+
+    assert queued is False
+    assert broker_down["delivered"] == []
+
+
+def test_broker_publish_wait_is_bounded() -> None:
+    conf = celery_app.conf
+    assert conf.broker_transport_options["socket_connect_timeout"] <= 2
+    assert conf.redis_socket_connect_timeout <= 2
+    assert conf.task_publish_retry_policy["max_retries"] <= 1
+    assert conf.result_backend_transport_options["retry_policy"]["max_retries"] <= 1

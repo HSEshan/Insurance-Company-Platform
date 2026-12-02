@@ -18,6 +18,7 @@ from app.core import request_context, storage
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.redis_client import redis_client
+from app.workers import tasks as worker_tasks
 
 logging.basicConfig(level=settings.LOG_LEVEL)
 logger = logging.getLogger("app")
@@ -33,6 +34,8 @@ async def lifespan(app: FastAPI):
         # outage should degrade uploads rather than block the whole API.
         logger.warning("Could not reach MinIO; document uploads unavailable.")
     yield
+    # Let PDFs/emails that fell back to running inline (broker down) finish.
+    await worker_tasks.drain_inline_tasks(timeout=10)
     await redis_client.aclose()
 
 

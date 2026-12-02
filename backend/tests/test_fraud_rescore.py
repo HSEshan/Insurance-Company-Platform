@@ -357,7 +357,7 @@ async def test_submit_endpoint_enqueues_scoring_after_commit(monkeypatch) -> Non
         order.append("enqueued")
         assert task is tasks.score_claim_fraud
         assert args == (str(claim.id),)
-        assert kwargs["inline_fallback"] is False
+        assert kwargs.get("inline_fallback", True) is True
         return True
 
     monkeypatch.setattr(claim_service, "submit_claim", _submit)
@@ -368,3 +368,58 @@ async def test_submit_endpoint_enqueues_scoring_after_commit(monkeypatch) -> Non
     await claims_endpoint.submit_claim(payload=None, current_user=None, db=None)
 
     assert order == ["submitted", "enqueued"]
+
+
+async def test_rescore_runs_inline_once_when_publish_fails(monkeypatch) -> None:
+    calls: list[str] = []
+
+    async def _body(claim_id: str) -> None:
+        calls.append(claim_id)
+
+    def _publish_fails(*args, **kwargs) -> None:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(tasks.score_claim_fraud, "apply_async", _publish_fails)
+    monkeypatch.setitem(tasks.INLINE_BODIES, tasks.score_claim_fraud.name, _body)
+
+    assert tasks.enqueue(tasks.score_claim_fraud, "abc", description="fraud scoring") is None
+    assert calls == []  # not awaited by the caller
+    await tasks.drain_inline_tasks()
+
+    assert calls == ["abc"]
+
+
+async def test_rescore_publish_success_runs_no_inline(monkeypatch) -> None:
+    calls: list[str] = []
+    published: list[tuple] = []
+
+    async def _body(claim_id: str) -> None:
+        calls.append(claim_id)
+
+    monkeypatch.setattr(
+        tasks.score_claim_fraud, "apply_async", lambda *a, **k: published.append(k["args"])
+    )
+    monkeypatch.setitem(tasks.INLINE_BODIES, tasks.score_claim_fraud.name, _body)
+
+    tasks.enqueue(tasks.score_claim_fraud, "abc", description="fraud scoring")
+    await tasks.drain_inline_tasks()
+
+    assert published == [("abc",)]
+    assert calls == []
+
+
+async def test_rescore_inline_body_uses_own_session(monkeypatch) -> None:
+    from app.services import claim_service
+
+    seen: dict[str, object] = {}
+
+    async def _with_session(work, *args):
+        seen["work"] = work
+        seen["args"] = args
+        return None
+
+    monkeypatch.setattr(tasks, "_with_session", _with_session)
+    claim_id = uuid.uuid4()
+
+    assert await tasks.INLINE_BODIES[tasks.score_claim_fraud.name](str(claim_id)) is None
+    assert seen == {"work": claim_service.rescore_claim_fraud, "args": (claim_id,)}

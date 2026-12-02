@@ -115,12 +115,12 @@ async def submit_claim(
 ) -> dict:
     claim = await claim_service.submit_claim(db, current_user, payload)
     # The response carries the provisional synchronous score; the worker adds
-    # the audit-log signals. If Redis is down the provisional score stands.
+    # the audit-log signals. If Redis is down the re-score runs as a tracked
+    # background task on this loop (own session, row lock), not awaited here.
     worker_tasks.enqueue(
         worker_tasks.score_claim_fraud,
         str(claim.id),
         description=f"fraud scoring for {claim.claim_number}",
-        inline_fallback=False,
     )
     notes = await claim_service.list_notes(db, claim, current_user)
     return ok(claim_service.to_read(claim, notes))

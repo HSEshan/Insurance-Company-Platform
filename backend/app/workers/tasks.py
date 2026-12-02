@@ -175,19 +175,7 @@ def process_payment(payment_id: str) -> dict[str, str | None]:
     }
 
 
-@celery_app.task(name="app.workers.tasks.score_claim_fraud")
-def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
-    """Full rule-based fraud scoring after ``claim.submitted`` (specs §6.5, §9).
-
-    Replaces the provisional score computed synchronously at submit. Idempotent:
-    safe to retry or run again later. Claims an adjuster has already decided are
-    left untouched (logged and skipped).
-    """
-    from app.services import claim_service
-
-    result = _run(
-        lambda: _with_session(claim_service.rescore_claim_fraud, uuid.UUID(claim_id))
-    )
+def _fraud_summary(claim_id: str, result: Any) -> dict[str, Any] | None:
     if result is None:
         logger.warning("Fraud scoring task: claim %s not found", claim_id)
         return None
@@ -209,6 +197,30 @@ def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
     }
 
 
+async def _score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
+    """Inline-fallback body: own session, row lock and commit, like the worker."""
+    from app.services import claim_service
+
+    result = await _with_session(claim_service.rescore_claim_fraud, uuid.UUID(claim_id))
+    return _fraud_summary(claim_id, result)
+
+
+@celery_app.task(name="app.workers.tasks.score_claim_fraud")
+def score_claim_fraud(claim_id: str) -> dict[str, Any] | None:
+    """Full rule-based fraud scoring after ``claim.submitted`` (specs §6.5, §9).
+
+    Replaces the provisional score computed synchronously at submit. Idempotent:
+    safe to retry or run again later. Claims an adjuster has already decided are
+    left untouched (logged and skipped).
+    """
+    from app.services import claim_service
+
+    result = _run(
+        lambda: _with_session(claim_service.rescore_claim_fraud, uuid.UUID(claim_id))
+    )
+    return _fraud_summary(claim_id, result)
+
+
 # Publish retry policy for ``enqueue`` only (Celery's default is 3 retries);
 # worker/beat publishes keep the default resilience.
 ENQUEUE_RETRY_POLICY = {
@@ -224,6 +236,7 @@ INLINE_BODIES: dict[str, Callable[..., Coroutine[Any, Any, Any]]] = {
     send_notification_email.name: _send_notification_email,
     generate_policy_declaration.name: _generate_policy_declaration,
     generate_claim_decision_letter.name: _generate_claim_decision_letter,
+    score_claim_fraud.name: _score_claim_fraud,
 }
 
 # Strong references so in-flight background publishes and inline fallbacks are

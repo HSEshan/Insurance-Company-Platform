@@ -2,6 +2,7 @@ import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
+import { saveBlob } from "../../lib/download";
 import { Button, Card, Input, Select } from "../../components/ui";
 import type { AuditLog, Envelope, Meta } from "../../types";
 
@@ -62,12 +63,7 @@ export function AuditPage() {
         },
         responseType: "blob",
       });
-      const url = URL.createObjectURL(res.data as Blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "audit-log-export.csv";
-      anchor.click();
-      URL.revokeObjectURL(url);
+      saveBlob(res.data as Blob, "audit-log-export.csv");
     } catch (error) {
       setExportError(getErrorMessage(error));
     }

@@ -13,13 +13,14 @@ import io
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
 from app.core import request_context
+from app.core.text_search import LIKE_ESCAPE, escape_like
 from app.models.audit import AuditLog
 from app.models.enums import UserRole
 from app.models.user import User
@@ -107,6 +108,15 @@ async def record(
     return entry
 
 
+class _AuditFilters(TypedDict):
+    entity_type: str | None
+    entity_id: uuid.UUID | None
+    actor_id: uuid.UUID | None
+    action: str | None
+    date_from: datetime | None
+    date_to: datetime | None
+
+
 def _filters(
     *,
     entity_type: str | None = None,
@@ -124,8 +134,11 @@ def _filters(
     if actor_id is not None:
         conditions.append(AuditLog.actor_id == actor_id)
     if action:
-        # Prefix match lets managers filter ``claim.*`` or exact verbs.
-        conditions.append(AuditLog.action.ilike(f"{action}%"))
+        # Prefix match lets managers filter ``claim.*`` or exact verbs. Wildcards
+        # in the input are escaped so ``claim_x`` cannot match ``claimXx``.
+        conditions.append(
+            AuditLog.action.ilike(f"{escape_like(action)}%", escape=LIKE_ESCAPE)
+        )
     if date_from is not None:
         conditions.append(AuditLog.created_at >= date_from)
     if date_to is not None:
@@ -199,8 +212,10 @@ async def list_logs(
     date_to: datetime | None = None,
     page: int = 1,
     per_page: int = 50,
+    scope: ColumnElement[bool] | None = None,
 ) -> tuple[list[AuditLogRead], int]:
-    filters = dict(
+    """Query the log. ``scope`` is an extra condition, e.g. one customer's records."""
+    filters = _AuditFilters(
         entity_type=entity_type,
         entity_id=entity_id,
         actor_id=actor_id,
@@ -211,12 +226,14 @@ async def list_logs(
     count_stmt = select(func.count()).select_from(AuditLog)
     for condition in _filters(**filters):
         count_stmt = count_stmt.where(condition)
+    list_stmt = _list_stmt(**filters)
+    if scope is not None:
+        count_stmt = count_stmt.where(scope)
+        list_stmt = list_stmt.where(scope)
     total = int(await db.scalar(count_stmt) or 0)
 
     rows = (
-        await db.execute(
-            _list_stmt(**filters).offset((page - 1) * per_page).limit(per_page)
-        )
+        await db.execute(list_stmt.offset((page - 1) * per_page).limit(per_page))
     ).all()
     items = [
         to_read(entry, actor_email=email, actor_first=first, actor_last=last)

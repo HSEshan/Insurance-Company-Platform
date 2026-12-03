@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
+from anyio import to_thread
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.billing import PremiumSchedule
+from app.models.billing import Payment, PremiumSchedule
 from app.models.claim import Claim
 from app.models.customer import Customer
 from app.models.document import Document
@@ -35,7 +36,9 @@ from app.services.pdf import (
     DecisionLetterData,
     DeclarationData,
     PartyDetails,
+    ReceiptData,
     render_claim_decision_letter,
+    render_payment_receipt,
     render_policy_declaration,
 )
 
@@ -188,7 +191,8 @@ async def generate_policy_declaration(
 ) -> Document:
     """Render and file the declaration page for a bound policy."""
     data = await build_declaration_data(db, policy)
-    content = render_policy_declaration(data)
+    # reportlab is synchronous and CPU-bound; keep it off the event loop.
+    content = await to_thread.run_sync(render_policy_declaration, data)
     return await document_service.store_generated_document(
         db,
         owner_type=DocumentOwnerType.policy,
@@ -256,7 +260,7 @@ async def generate_claim_decision_letter(
 ) -> Document:
     """Render and file an approval or rejection letter for a claim."""
     data = await build_decision_letter_data(db, claim, decision=decision)
-    content = render_claim_decision_letter(data)
+    content = await to_thread.run_sync(render_claim_decision_letter, data)
     return await document_service.store_generated_document(
         db,
         owner_type=DocumentOwnerType.claim,
@@ -269,6 +273,76 @@ async def generate_claim_decision_letter(
         # a dispute that overturns a rejection produces a second letter.
         replace_existing=False,
     )
+
+
+async def build_receipt_data(db: AsyncSession, payment: Payment) -> ReceiptData:
+    """Collect the policy/claim context printed on a payment receipt."""
+    schedule = (
+        await db.scalar(
+            select(PremiumSchedule).where(PremiumSchedule.id == payment.schedule_id)
+        )
+        if payment.schedule_id
+        else None
+    )
+    policy = (
+        await db.scalar(select(Policy).where(Policy.id == schedule.policy_id))
+        if schedule is not None
+        else None
+    )
+    claim = (
+        await db.scalar(select(Claim).where(Claim.id == payment.claim_id))
+        if payment.claim_id
+        else None
+    )
+    if policy is None and claim is not None:
+        policy = await db.scalar(select(Policy).where(Policy.id == claim.policy_id))
+
+    paid_at: datetime = payment.processed_at or payment.created_at
+    return ReceiptData(
+        receipt_number=payment.reference_number or str(payment.id),
+        payment_type=str(payment.payment_type),
+        amount=payment.amount,
+        currency=payment.currency or "USD",
+        method=str(payment.method) if payment.method else None,
+        status=str(payment.status),
+        paid_on=_utc_date(paid_at),
+        party=await _party_for_customer(db, payment.customer_id),
+        policy_number=policy.policy_number if policy else None,
+        claim_number=claim.claim_number if claim else None,
+        installment_due_date=schedule.due_date if schedule else None,
+        installment_amount=schedule.amount_due if schedule else None,
+    )
+
+
+def _utc_date(value: datetime | None) -> date:
+    """The UTC calendar date of a timestamp; receipts label their dates as UTC.
+
+    No business timezone is configured, so the receipt says "UTC" explicitly
+    rather than implying a local date.
+    """
+    if value is None:
+        return datetime.now(UTC).date()
+    if value.tzinfo is None:
+        return value.date()
+    return value.astimezone(UTC).date()
+
+
+def receipt_file_name(payment: Payment) -> str:
+    """Download name; the endpoint still passes it through ``content_disposition``."""
+    return f"receipt-{payment.reference_number or payment.id}.pdf"
+
+
+async def render_receipt(db: AsyncSession, payment: Payment) -> bytes:
+    """Render a receipt on demand.
+
+    Receipts are rebuilt from the ledger on each request rather than filed in
+    object storage: the payment row is the record, and a voided payment must
+    never leave a downloadable receipt behind.
+    """
+    data = await build_receipt_data(db, payment)
+    # reportlab is synchronous and CPU-bound; render in a worker thread so a
+    # receipt request cannot stall other requests on the event loop.
+    return await to_thread.run_sync(render_payment_receipt, data)
 
 
 async def try_generate(coro, *, description: str) -> Document | None:

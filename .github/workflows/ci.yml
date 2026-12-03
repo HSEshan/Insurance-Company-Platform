@@ -43,7 +43,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Lint (ruff)
-        run: ruff check app scripts alembic
+        run: ruff check app scripts alembic tests
+      - name: Type check (mypy)
+        run: mypy app
       - name: Apply migrations
         run: alembic upgrade head
       - name: Run tests
@@ -65,6 +67,10 @@ jobs:
         run: npm ci
       - name: Type check
         run: npm run typecheck
+      - name: Lint (eslint)
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
       - name: Build
         run: npm run build
 

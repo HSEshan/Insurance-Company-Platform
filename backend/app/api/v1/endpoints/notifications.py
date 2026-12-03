@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.common import Envelope, Meta, ok
@@ -17,7 +18,12 @@ from app.services import notification_service
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 
-@router.get("", response_model=Envelope[list[NotificationRead]])
+@router.get(
+    "",
+    response_model=Envelope[list[NotificationRead]],
+    summary="List my notifications",
+    responses=error_responses(401, 403, 422),
+)
 async def list_notifications(
     unread_only: bool = Query(False),
     page: int = Query(1, ge=1),
@@ -35,7 +41,12 @@ async def list_notifications(
     return ok(items, meta=Meta(page=page, per_page=per_page, total=total))
 
 
-@router.get("/unread-count", response_model=Envelope[UnreadCount])
+@router.get(
+    "/unread-count",
+    response_model=Envelope[UnreadCount],
+    summary="Count my unread notifications",
+    responses=error_responses(401, 403),
+)
 async def get_unread_count(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -44,7 +55,12 @@ async def get_unread_count(
     return ok(UnreadCount(unread=count))
 
 
-@router.post("/{notification_id}/read", response_model=Envelope[NotificationRead])
+@router.post(
+    "/{notification_id}/read",
+    response_model=Envelope[NotificationRead],
+    summary="Mark a notification as read",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def mark_read(
     notification_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -56,7 +72,12 @@ async def mark_read(
     return ok(NotificationRead.model_validate(notification))
 
 
-@router.post("/read-all", response_model=Envelope[UnreadCount])
+@router.post(
+    "/read-all",
+    response_model=Envelope[UnreadCount],
+    summary="Mark all my notifications as read",
+    responses=error_responses(401, 403),
+)
 async def mark_all_read(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

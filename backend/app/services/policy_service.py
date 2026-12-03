@@ -7,11 +7,12 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import func, select, text
+from sqlalchemy import Select, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
 from app.models.billing import PremiumSchedule
+from app.models.claim import Claim
 from app.models.customer import Customer
 from app.models.enums import (
     NotificationType,
@@ -283,13 +284,40 @@ async def get_policy(db: AsyncSession, policy_id: uuid.UUID) -> Policy:
     return policy
 
 
+# Staff who may open any policy. Adjusters are deliberately absent: the
+# specs.md §4 permission matrix gives them no policy or customer visibility of
+# their own, and §10 "Authorization" scopes them to claims assigned to them. They
+# may read a policy (and its documents) only through such a claim.
+_UNSCOPED_POLICY_VIEWERS = {UserRole.agent, UserRole.manager, UserRole.super_admin}
+
+
+def adjuster_claims_on_policy(adjuster_id: uuid.UUID) -> Select[tuple[uuid.UUID]]:
+    """Subquery of policy ids that have a claim assigned to ``adjuster_id``."""
+    return select(Claim.policy_id).where(Claim.adjuster_id == adjuster_id)
+
+
+async def adjuster_has_assigned_claim(
+    db: AsyncSession,
+    adjuster_id: uuid.UUID,
+    *,
+    policy_id: uuid.UUID | None = None,
+    customer_id: uuid.UUID | None = None,
+) -> bool:
+    """Is any claim on this policy (or for this customer) assigned to the adjuster?"""
+    stmt = select(Claim.id).where(Claim.adjuster_id == adjuster_id)
+    if policy_id is not None:
+        stmt = stmt.where(Claim.policy_id == policy_id)
+    if customer_id is not None:
+        stmt = stmt.where(Claim.customer_id == customer_id)
+    return await db.scalar(stmt.limit(1)) is not None
+
+
 async def assert_policy_access(db: AsyncSession, policy: Policy, actor: User) -> None:
-    if actor.role in {
-        UserRole.agent,
-        UserRole.manager,
-        UserRole.super_admin,
-        UserRole.adjuster,
-    }:
+    if actor.role in _UNSCOPED_POLICY_VIEWERS:
+        return
+    if actor.role == UserRole.adjuster and await adjuster_has_assigned_claim(
+        db, actor.id, policy_id=policy.id
+    ):
         return
     if actor.role == UserRole.customer:
         customer = await db.scalar(select(Customer).where(Customer.user_id == actor.id))
@@ -317,7 +345,11 @@ async def list_policies(
             return [], 0
         stmt = stmt.where(Policy.customer_id == customer.id)
         count_stmt = count_stmt.where(Policy.customer_id == customer.id)
-    elif customer_id is not None:
+    elif actor.role == UserRole.adjuster:
+        assigned = Policy.id.in_(adjuster_claims_on_policy(actor.id))
+        stmt = stmt.where(assigned)
+        count_stmt = count_stmt.where(assigned)
+    if actor.role != UserRole.customer and customer_id is not None:
         stmt = stmt.where(Policy.customer_id == customer_id)
         count_stmt = count_stmt.where(Policy.customer_id == customer_id)
 

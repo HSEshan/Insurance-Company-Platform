@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql import ColumnElement
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.security import encrypt_pii, hash_password
+from app.core.text_search import LIKE_ESCAPE, escape_like
+from app.models.audit import AuditLog
+from app.models.billing import Payment, PremiumSchedule
+from app.models.claim import Claim
 from app.models.customer import Customer
+from app.models.document import Document
 from app.models.enums import UserRole
+from app.models.policy import Endorsement, Policy
+from app.models.quote import Quote
 from app.models.user import User
 from app.schemas.customer import CustomerCreate, CustomerRead, CustomerUpdate
-from app.services import verification_service
+from app.services import audit_service, document_service, verification_service
 
 
 def _mask_ssn(last4: str | None) -> str | None:
@@ -48,7 +56,9 @@ def to_read(customer: Customer) -> CustomerRead:
     )
 
 
-async def create_customer(db: AsyncSession, payload: CustomerCreate) -> Customer:
+async def create_customer(
+    db: AsyncSession, payload: CustomerCreate, *, actor: User | None = None
+) -> Customer:
     existing = await db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         raise ConflictError(
@@ -79,9 +89,29 @@ async def create_customer(db: AsyncSession, payload: CustomerCreate) -> Customer
     )
     user.customer = customer
     db.add(user)
+    await db.flush()
+    # Field names only: the payload carries PII (SSN, DL number, DOB).
+    await audit_service.record(
+        db,
+        action="customer.created",
+        entity_type="customer",
+        entity_id=customer.id,
+        actor=actor,
+        new_value={"fields": sorted(payload.model_dump(exclude_unset=True))},
+    )
     await db.commit()
 
     return await get_customer(db, customer.id)
+
+
+def search_condition(search: str) -> ColumnElement[bool]:
+    """Case-insensitive substring match on name/email, wildcards matched literally."""
+    pattern = f"%{escape_like(search.lower())}%"
+    return or_(
+        func.lower(User.first_name).like(pattern, escape=LIKE_ESCAPE),
+        func.lower(User.last_name).like(pattern, escape=LIKE_ESCAPE),
+        func.lower(User.email).like(pattern, escape=LIKE_ESCAPE),
+    )
 
 
 async def list_customers(
@@ -93,12 +123,7 @@ async def list_customers(
     count_stmt = select(func.count(Customer.id)).join(User, Customer.user_id == User.id)
 
     if search:
-        pattern = f"%{search.lower()}%"
-        condition = or_(
-            func.lower(User.first_name).like(pattern),
-            func.lower(User.last_name).like(pattern),
-            func.lower(User.email).like(pattern),
-        )
+        condition = search_condition(search)
         stmt = stmt.where(condition)
         count_stmt = count_stmt.where(condition)
 
@@ -121,6 +146,55 @@ async def get_customer(db: AsyncSession, customer_id: uuid.UUID) -> Customer:
     return customer
 
 
+async def get_customer_for_actor(
+    db: AsyncSession, customer_id: uuid.UUID, actor: User
+) -> Customer:
+    """Resolve a customer for a ``/customers/{id}/...`` sub-resource read.
+
+    Customers may only address their own record. They get 403 for any other
+    id, whether or not it exists, so the route can't be used to probe ids.
+    Staff get the record or 404; per-role rules stay in each module's service.
+    """
+    if actor.role == UserRole.customer:
+        own = await db.scalar(select(Customer).where(Customer.user_id == actor.id))
+        if own is None or own.id != customer_id:
+            raise ForbiddenError("You can only view your own records.")
+        return own
+    return await get_customer(db, customer_id)
+
+
+def customer_audit_scope(customer: Customer) -> ColumnElement[bool]:
+    """Audit entries about a customer: their user record and everything they own."""
+    cid = customer.id
+    policy_ids = select(Policy.id).where(Policy.customer_id == cid)
+
+    def entity(entity_type: str, ids) -> ColumnElement[bool]:
+        return and_(AuditLog.entity_type == entity_type, AuditLog.entity_id.in_(ids))
+
+    return or_(
+        and_(AuditLog.entity_type == "user", AuditLog.entity_id == customer.user_id),
+        and_(AuditLog.entity_type == "customer", AuditLog.entity_id == cid),
+        entity("quote", select(Quote.id).where(Quote.customer_id == cid)),
+        entity("policy", policy_ids),
+        entity(
+            "endorsement",
+            select(Endorsement.id).where(Endorsement.policy_id.in_(policy_ids)),
+        ),
+        entity(
+            "premium_schedule",
+            select(PremiumSchedule.id).where(PremiumSchedule.policy_id.in_(policy_ids)),
+        ),
+        entity("claim", select(Claim.id).where(Claim.customer_id == cid)),
+        entity("payment", select(Payment.id).where(Payment.customer_id == cid)),
+        entity(
+            "document",
+            select(Document.id).where(
+                document_service.customer_documents_condition(cid)
+            ),
+        ),
+    )
+
+
 async def get_customer_by_user(db: AsyncSession, user_id: uuid.UUID) -> Customer:
     customer = await db.scalar(
         select(Customer)
@@ -133,17 +207,40 @@ async def get_customer_by_user(db: AsyncSession, user_id: uuid.UUID) -> Customer
 
 
 async def update_customer(
-    db: AsyncSession, customer_id: uuid.UUID, payload: CustomerUpdate
+    db: AsyncSession,
+    customer_id: uuid.UUID,
+    payload: CustomerUpdate,
+    *,
+    actor: User | None = None,
 ) -> Customer:
     customer = await get_customer(db, customer_id)
 
     data = payload.model_dump(exclude_unset=True)
     phone = data.pop("phone", None)
+    changed_fields: set[str] = set()
     for field, value in data.items():
+        if getattr(customer, field) != value:
+            changed_fields.add(field)
         setattr(customer, field, value)
     if phone is not None and customer.user is not None:
+        old_phone = customer.user.phone
         verification_service.apply_phone_change(customer.user, phone)
+        if customer.user.phone != old_phone:
+            changed_fields.add("phone")
 
+    # Only fields whose value actually changed: the claim fraud score reads
+    # these rows for "phone/address recently changed" (claim_service).
+    changed = sorted(changed_fields)
+    if changed:
+        # Field names only, never values (address, DL number, DOB are PII).
+        await audit_service.record(
+            db,
+            action="customer.updated",
+            entity_type="customer",
+            entity_id=customer.id,
+            actor=actor,
+            new_value={"fields": changed},
+        )
     await db.commit()
     return await get_customer(db, customer_id)
 

@@ -6,7 +6,7 @@ Uses pydantic-settings so every value is validated and typed at startup.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, computed_field, model_validator
+from pydantic import PostgresDsn, RedisDsn, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,12 +29,12 @@ class Settings(BaseSettings):
     GITHUB_REPO_URL: str = ""
 
     # --- Database ---
-    DATABASE_URL: PostgresDsn = Field(
-        default="postgresql+asyncpg://insurance:insurance@localhost:5432/insurance_db"  # type: ignore[arg-type]
+    DATABASE_URL: PostgresDsn = PostgresDsn(
+        "postgresql+asyncpg://insurance:insurance@localhost:5432/insurance_db"
     )
 
     # --- Redis ---
-    REDIS_URL: RedisDsn = Field(default="redis://localhost:6379/0")  # type: ignore[arg-type]
+    REDIS_URL: RedisDsn = RedisDsn("redis://localhost:6379/0")
 
     # --- Celery ---
     CELERY_BROKER_URL: str | None = None

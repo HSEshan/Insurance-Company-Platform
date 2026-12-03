@@ -16,6 +16,7 @@ from app.api.deps import (
     get_current_user,
     require_roles,
 )
+from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenError
 from app.models.enums import ClaimStatus, UserRole
@@ -41,7 +42,13 @@ def _csv_response(body: str, filename: str) -> StreamingResponse:
     )
 
 
-@router.get("/dashboard/manager", response_model=Envelope[ManagerDashboard])
+@router.get(
+    "/dashboard/manager",
+    response_model=Envelope[ManagerDashboard],
+    summary="Manager dashboard",
+    description="Manager and up.",
+    responses=error_responses(401, 403),
+)
 async def manager_dashboard(
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -49,7 +56,13 @@ async def manager_dashboard(
     return ok(await report_service.manager_dashboard(db))
 
 
-@router.get("/dashboard/agent", response_model=Envelope[AgentDashboard])
+@router.get(
+    "/dashboard/agent",
+    response_model=Envelope[AgentDashboard],
+    summary="Agent dashboard",
+    description="Agent and up.",
+    responses=error_responses(401, 403),
+)
 async def agent_dashboard(
     current_user: User = Depends(require_roles(*AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -57,7 +70,13 @@ async def agent_dashboard(
     return ok(await report_service.agent_dashboard(db, current_user))
 
 
-@router.get("/dashboard/adjuster", response_model=Envelope[AdjusterDashboard])
+@router.get(
+    "/dashboard/adjuster",
+    response_model=Envelope[AdjusterDashboard],
+    summary="Adjuster dashboard",
+    description="Adjuster and up.",
+    responses=error_responses(401, 403),
+)
 async def adjuster_dashboard(
     current_user: User = Depends(require_roles(*ADJUSTER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -65,7 +84,13 @@ async def adjuster_dashboard(
     return ok(await report_service.adjuster_dashboard(db, current_user))
 
 
-@router.get("/dashboard/customer", response_model=Envelope[CustomerDashboard])
+@router.get(
+    "/dashboard/customer",
+    response_model=Envelope[CustomerDashboard],
+    summary="Customer dashboard",
+    description="For the signed-in customer.",
+    responses=error_responses(401, 403),
+)
 async def customer_dashboard(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -75,7 +100,11 @@ async def customer_dashboard(
     return ok(await report_service.customer_dashboard(db, current_user))
 
 
-@router.get("/claims-summary")
+@router.get(
+    "/claims-summary",
+    summary="Claims summary report",
+    responses=error_responses(401, 403, 422),
+)
 async def claims_summary(
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
@@ -89,7 +118,12 @@ async def claims_summary(
     return _csv_response(body, "claims-summary.csv")
 
 
-@router.get("/billing-summary")
+@router.get(
+    "/billing-summary",
+    summary="Billing summary report",
+    description="Manager and up.",
+    responses=error_responses(401, 403),
+)
 async def billing_summary(
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -98,7 +132,13 @@ async def billing_summary(
     return _csv_response(body, "billing-summary.csv")
 
 
-@router.get("/loss-ratio", response_model=Envelope[list[LossRatioRow]])
+@router.get(
+    "/loss-ratio",
+    response_model=Envelope[list[LossRatioRow]],
+    summary="Loss ratio report",
+    description="Manager and up.",
+    responses=error_responses(401, 403),
+)
 async def loss_ratio(
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -106,7 +146,12 @@ async def loss_ratio(
     return ok(await report_service.loss_ratio_by_line(db))
 
 
-@router.get("/loss-ratio/export")
+@router.get(
+    "/loss-ratio/export",
+    summary="Export loss ratio as CSV",
+    description="Manager and up. Returns `text/csv`.",
+    responses=error_responses(401, 403),
+)
 async def loss_ratio_export(
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -115,7 +160,12 @@ async def loss_ratio_export(
     return _csv_response(body, "loss-ratio.csv")
 
 
-@router.get("/agent-production")
+@router.get(
+    "/agent-production",
+    summary="Agent production report",
+    description="Manager and up.",
+    responses=error_responses(401, 403),
+)
 async def agent_production(
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
@@ -124,7 +174,12 @@ async def agent_production(
     return _csv_response(body, "agent-production.csv")
 
 
-@router.get("/customer-policy-history")
+@router.get(
+    "/customer-policy-history",
+    summary="Customer policy history report",
+    description="Agent and up.",
+    responses=error_responses(401, 403, 404, 422),
+)
 async def customer_policy_history(
     customer_id: uuid.UUID = Query(...),
     _: User = Depends(require_roles(*AGENT_AND_UP)),

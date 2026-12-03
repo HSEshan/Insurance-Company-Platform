@@ -28,3 +28,12 @@ class Envelope[DataT](BaseModel):
 
 def ok(data: Any = None, meta: Meta | None = None) -> dict[str, Any]:
     return {"success": True, "data": data, "meta": meta, "error": None}
+
+
+class ErrorEnvelope(BaseModel):
+    """Shape of every error response (documentation only; see ``main.py`` handlers)."""
+
+    success: bool = False
+    data: None = None
+    meta: None = None
+    error: ErrorDetail

@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage } from "../../lib/api";
+import { saveBlob } from "../../lib/download";
 import { useAuthStore } from "../../stores/authStore";
 import { Alert, Badge, Button, Card, Field, Input, Notice } from "../../components/ui";
 import { SimulatedCodeNotice } from "./SimulatedCodeNotice";
@@ -587,12 +588,7 @@ function RecoveryCodesPanel({ codes, onDone }: { codes: string[]; onDone: () => 
 
   function download() {
     const blob = new Blob([`InsureCo recovery codes\n\n${text}\n`], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "insureco-recovery-codes.txt";
-    link.click();
-    URL.revokeObjectURL(url);
+    saveBlob(blob, "insureco-recovery-codes.txt");
   }
 
   return (

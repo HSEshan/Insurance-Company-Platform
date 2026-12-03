@@ -18,6 +18,7 @@ import type {
   PremiumSchedule,
 } from "../../types";
 import { formatMoney } from "../../types";
+import { ReceiptButton } from "./ReceiptButton";
 
 const METHOD_LABELS: Record<PaymentMethod, string> = {
   ach: "ACH transfer",
@@ -279,7 +280,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
                   <th className="py-2 pr-3 font-medium">Method</th>
                   <th className="py-2 pr-3 font-medium">Reference</th>
                   <th className="py-2 pr-3 font-medium">Status</th>
-                  {canVoid && <th className="py-2 font-medium" />}
+                  <th className="py-2 font-medium" />
                 </tr>
               </thead>
               <tbody>
@@ -303,29 +304,28 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
                     <td className="py-2 pr-3">
                       <Badge value={p.status} />
                     </td>
-                    {canVoid && (
-                      <td className="py-2 text-right">
-                        {p.status === "completed" && (
-                          <Button
-                            variant="ghost"
-                            className="px-2 py-1 text-xs text-red-600 hover:bg-red-50"
-                            loading={
-                              voidPayment.isPending && voidingId === p.id
-                            }
-                            onClick={() => {
-                              const reason = window.prompt(
-                                "Reason for voiding this payment?",
-                              );
-                              if (!reason) return;
-                              setVoidingId(p.id);
-                              voidPayment.mutate({ id: p.id, reason });
-                            }}
-                          >
-                            Void
-                          </Button>
-                        )}
-                      </td>
-                    )}
+                    <td className="py-2 text-right whitespace-nowrap">
+                      <ReceiptButton payment={p} onError={setError} />
+                      {canVoid && p.status === "completed" && (
+                        <Button
+                          variant="ghost"
+                          className="px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                          loading={
+                            voidPayment.isPending && voidingId === p.id
+                          }
+                          onClick={() => {
+                            const reason = window.prompt(
+                              "Reason for voiding this payment?",
+                            );
+                            if (!reason) return;
+                            setVoidingId(p.id);
+                            voidPayment.mutate({ id: p.id, reason });
+                          }}
+                        >
+                          Void
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -18,6 +19,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { api, getErrorMessage } from "../../lib/api";
 import { NotificationBell } from "../../features/notifications/NotificationBell";
 import type { UserRole } from "../../types";
+import { PageFallback } from "../lazyPage";
 
 interface NavItem {
   to: string;
@@ -153,7 +155,10 @@ export function AppLayout() {
           )}
         </header>
         <main className="flex-1 overflow-y-auto p-8">
-          <Outlet />
+          {/* Keeps the shell on screen while a lazily loaded page arrives. */}
+          <Suspense fallback={<PageFallback />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

@@ -45,7 +45,12 @@ _DEMO_PERSONAS: list[DemoPersona] = [
 ]
 
 
-@router.get("/config", response_model=Envelope[PublicConfig])
+@router.get(
+    "/config",
+    response_model=Envelope[PublicConfig],
+    summary="Get public landing-page config",
+    description="Demo logins, feature flags and links for the landing page. No auth.",
+)
 async def public_config() -> dict:
     github = settings.GITHUB_REPO_URL.strip() or None
     return ok(

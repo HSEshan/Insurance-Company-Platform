@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
+import { saveBlob } from "../../lib/download";
 import { Button, Card } from "../../components/ui";
 import type { Envelope, LossRatioRow } from "../../types";
 import { formatMoney } from "../../types";
@@ -15,12 +16,7 @@ async function downloadReport(
     params,
     responseType: "blob",
   });
-  const url = URL.createObjectURL(res.data as Blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  saveBlob(res.data as Blob, filename);
 }
 
 export function ReportsPage() {

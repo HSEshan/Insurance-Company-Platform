@@ -141,7 +141,7 @@ def content_disposition(file_name: str) -> str:
 def presigned_get_url(bucket: str, key: str, *, file_name: str | None = None) -> str:
     # Force a download with the original filename rather than the opaque
     # storage key, which is a UUID path.
-    response_headers = (
+    response_headers: dict[str, str | list[str] | tuple[str]] | None = (
         {"response-content-disposition": content_disposition(file_name)}
         if file_name
         else None

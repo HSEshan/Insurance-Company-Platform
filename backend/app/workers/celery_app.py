@@ -25,6 +25,11 @@ celery_app.conf.update(
     # Prefer visibility over fire-and-forget while demos are short-lived.
     task_track_started=True,
     worker_prefetch_multiplier=1,
+    # Bound each broker connect attempt (default: OS TCP timeout, minutes against
+    # an unreachable host). Retry counts stay at their defaults here; the API's
+    # fast-fail publish policy is applied per call in ``tasks.enqueue``.
+    broker_connection_timeout=2,
+    broker_transport_options={"socket_connect_timeout": 2},
     beat_schedule={
         # Specs §9 — times are UTC; fine for a local portfolio demo.
         "check-overdue-premiums": {

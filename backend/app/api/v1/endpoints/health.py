@@ -15,12 +15,20 @@ from app.schemas.common import ok
 router = APIRouter(tags=["health"])
 
 
-@router.get("/health")
+@router.get(
+    "/health",
+    summary="Liveness check",
+    description="Returns `ok` when the API process is up.",
+)
 async def health() -> dict:
     return ok({"status": "ok"})
 
 
-@router.get("/ready")
+@router.get(
+    "/ready",
+    summary="Readiness check",
+    description="Checks the database and Redis connections.",
+)
 async def ready(
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),

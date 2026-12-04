@@ -16,7 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAuthStore } from "../../stores/authStore";
-import { api, getErrorMessage } from "../../lib/api";
+import { getErrorMessage, logoutSession } from "../../lib/api";
 import { NotificationBell } from "../../features/notifications/NotificationBell";
 import type { UserRole } from "../../types";
 import { PageFallback } from "../lazyPage";
@@ -92,7 +92,7 @@ export function AppLayout() {
 
   async function handleLogout() {
     try {
-      await api.post("/auth/logout");
+      await logoutSession();
     } catch (error) {
       // Logout is best-effort; clear local state regardless.
       console.warn(getErrorMessage(error));

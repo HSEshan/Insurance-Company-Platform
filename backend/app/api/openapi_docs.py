@@ -20,6 +20,7 @@ _ERROR_DESCRIPTIONS: dict[int, str] = {
     "more specific code).",
     422: "Request validation failed (`VALIDATION_ERROR`); `error.details.errors` lists "
     "the failing fields.",
+    503: "A backing service is temporarily unavailable; retry shortly.",
 }
 
 

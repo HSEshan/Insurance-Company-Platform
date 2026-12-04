@@ -8,13 +8,16 @@ from collections.abc import Awaitable, Callable
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.redis_client import get_redis
 from app.core.security import decode_token, token_matches_password
 from app.models.enums import UserRole
 from app.models.user import User
+from app.services import session_service
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -40,6 +43,7 @@ def _unauthorized(message: str = "Could not validate credentials") -> HTTPExcept
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> User:
     if credentials is None:
         raise _unauthorized("Missing authentication token")
@@ -51,6 +55,9 @@ async def get_current_user(
 
     if payload.get("type") != "access":
         raise _unauthorized("Invalid token type")
+    if await session_service.is_revoked(redis, payload):
+        # Logged out (fails open if Redis is down; see ``is_revoked``).
+        raise _unauthorized("Session ended. Please sign in again.")
 
     subject = payload.get("sub")
     if subject is None:
@@ -77,6 +84,7 @@ async def get_current_user(
 async def get_optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> User | None:
     """Return the authenticated user, or None when no Bearer token is sent.
 
@@ -85,7 +93,7 @@ async def get_optional_user(
     """
     if credentials is None:
         return None
-    return await get_current_user(credentials=credentials, db=db)
+    return await get_current_user(credentials=credentials, db=db, redis=redis)
 
 
 def require_roles(

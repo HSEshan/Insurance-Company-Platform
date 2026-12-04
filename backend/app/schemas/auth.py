@@ -29,6 +29,12 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class LogoutRequest(BaseModel):
+    # Optional: the access token already names the session. Sending the refresh
+    # token also revokes a pre-``sid`` session, whose tokens are revoked by jti.
+    refresh_token: str | None = None
+
+
 class TokenPair(BaseModel):
     access_token: str
     refresh_token: str

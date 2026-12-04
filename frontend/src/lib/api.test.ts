@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { useAuthStore } from "../stores/authStore";
 import { makeUser } from "../test/fixtures";
 import { API, server } from "../test/server";
-import { api, getErrorMessage } from "./api";
+import { api, getErrorMessage, logoutSession } from "./api";
 
 function signIn(accessToken = "old-access", refreshToken = "old-refresh") {
   useAuthStore.getState().setAuth(makeUser(), accessToken, refreshToken);
@@ -128,6 +128,48 @@ describe("api interceptors", () => {
     await expect(api.get("/admin-only")).rejects.toBeInstanceOf(AxiosError);
     expect(attempts).toBe(2);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("logoutSession", () => {
+  it("sends the access token and the refresh token to revoke", async () => {
+    signIn("abc", "my-refresh");
+    let seen: { auth: string | null; body: unknown } | null = null;
+    server.use(
+      http.post(`${API}/auth/logout`, async ({ request }) => {
+        seen = { auth: request.headers.get("Authorization"), body: await request.json() };
+        return HttpResponse.json({ success: true, data: { message: "ok" } });
+      }),
+    );
+
+    await logoutSession();
+
+    expect(seen).toEqual({ auth: "Bearer abc", body: { refresh_token: "my-refresh" } });
+  });
+
+  it("refreshes an expired access token and still sends the refresh token", async () => {
+    signIn();
+    const calls: string[] = [];
+    const bodies: unknown[] = [];
+    server.use(
+      refreshEndpoint(calls),
+      http.post(`${API}/auth/logout`, async ({ request }) => {
+        bodies.push(await request.json());
+        return request.headers.get("Authorization") === "Bearer new-access"
+          ? HttpResponse.json({ success: true, data: { message: "ok" } })
+          : HttpResponse.json({ success: false }, { status: 401 });
+      }),
+    );
+
+    await logoutSession();
+
+    expect(calls).toEqual(["old-refresh"]);
+    // The retry carries the original body; the server revokes by session id,
+    // which the rotated pair shares.
+    expect(bodies).toEqual([
+      { refresh_token: "old-refresh" },
+      { refresh_token: "old-refresh" },
+    ]);
   });
 });
 

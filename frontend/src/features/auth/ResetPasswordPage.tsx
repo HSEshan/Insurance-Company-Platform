@@ -6,12 +6,16 @@ import { z } from "zod";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
+import { PASSWORD_TOO_LONG_MESSAGE, fitsPasswordByteLimit } from "../../lib/password";
 import { Alert, Button, Field, Input, Notice } from "../../components/ui";
 import type { Envelope } from "../../types";
 
 const schema = z
   .object({
-    new_password: z.string().min(8, "Use at least 8 characters."),
+    new_password: z
+      .string()
+      .min(8, "Use at least 8 characters.")
+      .refine(fitsPasswordByteLimit, PASSWORD_TOO_LONG_MESSAGE),
     confirm_password: z.string().min(1, "Confirm your new password."),
   })
   .refine((v) => v.new_password === v.confirm_password, {

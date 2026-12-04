@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Navigate, useNavigate } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
+import { PASSWORD_TOO_LONG_MESSAGE, fitsPasswordByteLimit } from "../../lib/password";
 import { useAuthStore } from "../../stores/authStore";
 import { Alert, Button, Field, Input } from "../../components/ui";
 import type { AuthResult, Envelope } from "../../types";
@@ -12,7 +13,10 @@ import type { AuthResult, Envelope } from "../../types";
 const schema = z
   .object({
     current_password: z.string().min(1, "Current password is required."),
-    new_password: z.string().min(8, "Use at least 8 characters."),
+    new_password: z
+      .string()
+      .min(8, "Use at least 8 characters.")
+      .refine(fitsPasswordByteLimit, PASSWORD_TOO_LONG_MESSAGE),
     confirm_password: z.string().min(1, "Confirm your new password."),
   })
   .refine((v) => v.new_password === v.confirm_password, {

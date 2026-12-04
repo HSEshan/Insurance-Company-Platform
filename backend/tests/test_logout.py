@@ -7,6 +7,8 @@ kills every access and refresh token of that session. Tokens minted before
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -35,6 +37,24 @@ from tests.test_mfa import FakeRedis, make_user
 from tests.test_password_reset import FakeSession
 
 API = "/api/v1"
+
+
+@pytest.fixture(autouse=True)
+def _reset_blocklist_breaker() -> None:
+    # A Redis-down test opens the check for a pause; don't leak it into others.
+    session_service._skip_checks_until = 0.0
+
+
+class HungRedis:
+    """Accepts the command and never answers, like a Redis that stopped responding."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def exists(self, *_keys: str) -> int:
+        self.calls += 1
+        await asyncio.sleep(30)
+        return 0
 
 
 class DownRedis:
@@ -284,3 +304,36 @@ async def test_logout_route_requires_a_bearer_token(
     client, _user, redis = http
     assert (await client.post(f"{API}/auth/logout")).status_code == 401
     assert redis.store == {}
+
+
+async def test_hung_redis_costs_the_check_budget_then_is_skipped() -> None:
+    user, redis = make_user(), HungRedis()
+    tokens = auth_service._build_token_pair(user)
+
+    started = time.monotonic()
+    assert await _access_ok(user, redis, tokens.access_token)
+    first = time.monotonic() - started
+    assert first < 1.0, "the check must not wait for the client's 5 s socket timeout"
+
+    started = time.monotonic()
+    assert await _access_ok(user, redis, tokens.access_token)
+    assert time.monotonic() - started < 0.1
+    assert redis.calls == 1, "after a failure the check is skipped for a pause"
+
+
+async def test_check_resumes_after_the_pause() -> None:
+    user, redis = make_user(), FakeRedis()
+    tokens = auth_service._build_token_pair(user)
+    await auth_service.logout(redis, user, tokens.access_token, tokens.refresh_token)
+
+    session_service._skip_checks_until = time.monotonic() + 60
+    assert await _access_ok(user, redis, tokens.access_token)  # open during the pause
+    session_service._skip_checks_until = 0.0
+    assert not await _access_ok(user, redis, tokens.access_token)
+
+
+async def test_logout_with_an_access_token_that_just_expired_still_ends_the_session() -> None:
+    user, redis = make_user(), FakeRedis()
+    tokens = auth_service._build_token_pair(user)
+    await auth_service.logout(redis, user, "expired-or-garbled", tokens.refresh_token)
+    assert not await _refresh_ok(user, redis, tokens.refresh_token)

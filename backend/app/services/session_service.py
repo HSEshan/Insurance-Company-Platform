@@ -14,7 +14,9 @@ stands in for it (and a refresh of one carries that ``jti`` forward as the new
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Any
 
 from redis.asyncio import Redis
@@ -26,6 +28,15 @@ from app.core.exceptions import AppError
 logger = logging.getLogger(__name__)
 
 _KEY_PREFIX = "auth:revoked-session:"
+
+# The blocklist check runs on every authenticated request. The shared Redis
+# client waits up to 5 s on a hung server (2 s to connect), which would add
+# that to every request while failing open anyway. So the check gets its own
+# short budget, and after a failure it is skipped (open) for a short pause
+# instead of every request paying the timeout again.
+_CHECK_TIMEOUT_S = 0.25
+_OPEN_AFTER_FAILURE_S = 10.0
+_skip_checks_until = 0.0
 
 
 def session_id(payload: dict[str, Any]) -> str | None:
@@ -57,13 +68,21 @@ async def is_revoked(redis: Redis, payload: dict[str, Any]) -> bool:
     Redis is down; it still dies at its ``exp``, and password-change revocation
     (``pwf``) does not depend on Redis at all.
     """
+    global _skip_checks_until
     sid = session_id(payload)
     if sid is None:
         return False
+    if time.monotonic() < _skip_checks_until:
+        return False
     try:
-        return bool(await redis.exists(_key(sid)))
-    except RedisError:
-        logger.warning("Session blocklist unavailable; allowing token", exc_info=True)
+        return bool(await asyncio.wait_for(redis.exists(_key(sid)), _CHECK_TIMEOUT_S))
+    except (RedisError, TimeoutError):
+        _skip_checks_until = time.monotonic() + _OPEN_AFTER_FAILURE_S
+        logger.warning(
+            "Session blocklist unavailable; allowing tokens for %.0f s",
+            _OPEN_AFTER_FAILURE_S,
+            exc_info=True,
+        )
         return False
 
 

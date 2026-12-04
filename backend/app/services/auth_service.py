@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import jwt
 from redis.asyncio import Redis
@@ -389,7 +390,13 @@ async def logout(
     belongs to someone else is ignored, since it either can't be used anyway or
     isn't the caller's to revoke.
     """
-    payloads = [decode_token(access_token)]
+    payloads: list[dict[str, Any]] = []
+    try:
+        payloads.append(decode_token(access_token))
+    except jwt.PyJWTError:
+        # Validated a moment ago by get_current_user, but it can expire in
+        # between. The refresh token (same session) still ends the session.
+        pass
     if refresh_token:
         try:
             refresh = decode_token(refresh_token)

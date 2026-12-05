@@ -85,14 +85,23 @@ def build_storage_key(
     return f"{owner_type.value}/{owner_id}/{uuid.uuid4().hex}{suffix}"
 
 
-def validate_upload(mime_type: str, file_size_bytes: int) -> None:
+def validate_mime_type(mime_type: str | None) -> None:
+    """The upload type allowlist, shared by presign and record.
+
+    The presigned PUT does not bind the content type, so record_document must
+    re-check what the client declares; a missing type is refused as well.
+    """
     if mime_type not in _ALLOWED_MIME_TYPES:
         raise AppError(
-            f"File type '{mime_type}' is not accepted. Allowed types: "
+            f"File type '{mime_type or ''}' is not accepted. Allowed types: "
             f"{', '.join(sorted(_ALLOWED_MIME_TYPES))}.",
             code="UNSUPPORTED_MEDIA_TYPE",
             status_code=415,
         )
+
+
+def validate_upload(mime_type: str, file_size_bytes: int) -> None:
+    validate_mime_type(mime_type)
     if file_size_bytes > settings.max_upload_size_bytes:
         raise AppError(
             f"File exceeds the {settings.MAX_UPLOAD_SIZE_MB} MB upload limit.",
@@ -184,6 +193,7 @@ async def record_document(
             code="INVALID_STORAGE_KEY",
             status_code=422,
         )
+    validate_mime_type(payload.mime_type)
 
     # Trust the object store over the client for existence and size.
     size = await storage.object_size(expected_bucket, payload.storage_key)
@@ -214,6 +224,22 @@ async def record_document(
         uploaded_by=actor.id,
     )
     db.add(document)
+    await db.flush()
+    await audit_service.record(
+        db,
+        action="document.uploaded",
+        entity_type="document",
+        entity_id=document.id,
+        actor=actor,
+        new_value={
+            "file_name": document.file_name,
+            "mime_type": document.mime_type,
+            "document_type": document.document_type.value,
+            "file_size_bytes": document.file_size_bytes,
+            "owner_type": document.owner_type.value,
+            "owner_id": str(document.owner_id),
+        },
+    )
     await db.commit()
     await db.refresh(document)
     return document

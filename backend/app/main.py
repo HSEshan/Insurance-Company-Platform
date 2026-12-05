@@ -93,11 +93,26 @@ def _parse_request_id(raw: str | None) -> uuid.UUID:
 
 
 def _client_ip(request: Request) -> str | None:
+    """Best-effort client address for the audit trail; never raises.
+
+    In production the API port is bound to 127.0.0.1 behind host Nginx
+    (deploy/nginx/), which overwrites ``X-Real-IP`` with ``$remote_addr``, so
+    that header is the trustworthy one. ``X-Forwarded-For`` is *appended* to
+    (``$proxy_add_x_forwarded_for``): its left-most hops are whatever the client
+    sent, and only the right-most hop was written by our proxy. Every candidate
+    is validated; an unusable value falls through to the next source and
+    finally to ``None`` rather than failing the audited write.
+    """
+    real_ip = request_context.normalize_ip(request.headers.get("X-Real-IP"))
+    if real_ip:
+        return real_ip
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        nearest_hop = request_context.normalize_ip(forwarded.rsplit(",", 1)[-1])
+        if nearest_hop:
+            return nearest_hop
     if request.client:
-        return request.client.host
+        return request_context.normalize_ip(request.client.host)
     return None
 
 

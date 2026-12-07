@@ -29,7 +29,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
     "/presign-upload",
     response_model=Envelope[DocumentPresignResponse],
     summary="Get a presigned upload URL",
-    responses=error_responses(401, 403, 404, 422),
+    responses=error_responses(401, 403, 404, 413, 415, 422),
 )
 async def presign_upload(
     payload: DocumentPresignRequest,
@@ -46,7 +46,7 @@ async def presign_upload(
     response_model=Envelope[DocumentRead],
     status_code=status.HTTP_201_CREATED,
     summary="Record an uploaded document",
-    responses=error_responses(401, 403, 404, 409, 422),
+    responses=error_responses(401, 403, 404, 409, 413, 415, 422),
 )
 async def create_document(
     payload: DocumentCreate,

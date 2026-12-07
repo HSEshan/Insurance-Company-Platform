@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -233,9 +235,54 @@ async def test_export_leaves_ordinary_cells_unchanged() -> None:
     )
     row = list(csv.reader(io.StringIO(text)))[1]
     assert row[0] == str(entry.id)
-    assert row[8] == str({"status": "assigned"})
+    assert row[8] == '{"status": "assigned"}'
     assert row[10] == "203.0.113.7"
     assert row[11] == "Mozilla/5.0"
+
+
+async def test_export_writes_old_and_new_values_as_json() -> None:
+    """Values are JSON (double quotes, null, true), not Python reprs."""
+    old = {"status": "approved", "notes": None, "flags": {"fraud": True, "tags": ["a", "b"]}}
+    new = {
+        "status": "paid",
+        "final_payout": Decimal("1250.50"),
+        "paid_at": datetime(2026, 12, 7, 10, 0, tzinfo=UTC),
+        "due": date(2026, 12, 31),
+    }
+    entry = _entry(old_value=old, new_value=new)
+    text = await audit_service.export_csv(ExportSession([(entry, None, None, None)]))
+    row = list(csv.reader(io.StringIO(text)))[1]
+    assert row[8] == (
+        '{"flags": {"fraud": true, "tags": ["a", "b"]}, "notes": null, "status": "approved"}'
+    )
+    assert json.loads(row[8]) == old
+    assert json.loads(row[9]) == {
+        "due": "2026-12-31",
+        "final_payout": "1250.50",
+        "paid_at": "2026-12-07 10:00:00+00:00",
+        "status": "paid",
+    }
+    assert "None" not in row[8] and "True" not in row[8] and "'" not in row[8]
+
+
+async def test_export_leaves_missing_values_blank() -> None:
+    entry = _entry(old_value=None, new_value=None)
+    text = await audit_service.export_csv(ExportSession([(entry, None, None, None)]))
+    row = list(csv.reader(io.StringIO(text)))[1]
+    assert row[8] == "" and row[9] == ""
+
+
+async def test_export_escapes_json_that_starts_with_a_formula_char() -> None:
+    """Escaping runs after serialisation: a JSON scalar/string value that
+    begins with a formula character is still neutralised."""
+    entry = _entry(old_value=-5, new_value="=SUM(A1:A9)")
+    text = await audit_service.export_csv(ExportSession([(entry, None, None, None)]))
+    row = list(csv.reader(io.StringIO(text)))[1]
+    assert row[8] == "'-5"
+    assert row[9] == '"=SUM(A1:A9)"'  # JSON quotes: starts with ", not =
+    entry = _entry(old_value=None, new_value=-0.5)
+    text = await audit_service.export_csv(ExportSession([(entry, None, None, None)]))
+    assert list(csv.reader(io.StringIO(text)))[1][9] == "'-0.5"
 
 
 def test_failed_login_is_audited_despite_a_garbage_forwarded_header(

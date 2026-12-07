@@ -82,3 +82,16 @@ def test_path_param_routes_document_404(schema) -> None:
     for path, method, op in _operations(schema):
         if "{" in path:
             assert "404" in op["responses"], f"{method.upper()} {path}"
+
+
+@pytest.mark.parametrize(
+    ("path", "method"),
+    [("/api/v1/documents/presign-upload", "post"), ("/api/v1/documents", "post")],
+)
+def test_document_upload_routes_document_413_and_415(schema, path: str, method: str) -> None:
+    """The MIME allowlist (415) and size limit (413) are reachable on both routes."""
+    responses = schema["paths"][path][method]["responses"]
+    assert {"413", "415"} <= set(responses)
+    assert "UNSUPPORTED_MEDIA_TYPE" in responses["415"]["description"]
+    ref = responses["415"]["content"]["application/json"]["schema"]["$ref"]
+    assert ref.endswith("/ErrorEnvelope")

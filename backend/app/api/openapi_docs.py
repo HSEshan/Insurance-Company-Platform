@@ -18,6 +18,8 @@ _ERROR_DESCRIPTIONS: dict[int, str] = {
     404: "The resource does not exist or is not visible to the caller (`NOT_FOUND`).",
     409: "The request conflicts with the resource's current state (`CONFLICT` or a "
     "more specific code).",
+    413: "The file exceeds the upload size limit (`FILE_TOO_LARGE`).",
+    415: "The file type is not on the upload allowlist (`UNSUPPORTED_MEDIA_TYPE`).",
     422: "Request validation failed (`VALIDATION_ERROR`); `error.details.errors` lists "
     "the failing fields.",
 }

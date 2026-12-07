@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import uuid
 from datetime import datetime
@@ -245,6 +246,18 @@ async def list_logs(
 _FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
 
 
+def _json_cell(value: Any) -> str:
+    """Serialise an old/new value as JSON (not a Python repr) for the export.
+
+    Keys are sorted so the same value always exports the same text; dates,
+    Decimals and UUIDs fall back to ``str``. Formula escaping happens later, in
+    ``_csv_cell``, on the serialised text.
+    """
+    if value is None:
+        return ""
+    return json.dumps(value, sort_keys=True, default=str, ensure_ascii=False)
+
+
 def _csv_cell(value: Any) -> str:
     text = "" if value is None else str(value)
     if text.startswith(_FORMULA_PREFIXES):
@@ -306,8 +319,8 @@ async def export_csv(
             entry.action,
             entry.entity_type,
             str(entry.entity_id),
-            entry.old_value if entry.old_value is not None else "",
-            entry.new_value if entry.new_value is not None else "",
+            _json_cell(entry.old_value),
+            _json_cell(entry.new_value),
             str(entry.ip_address) if entry.ip_address is not None else "",
             entry.user_agent or "",
             str(entry.request_id) if entry.request_id else "",

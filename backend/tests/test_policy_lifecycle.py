@@ -3,8 +3,8 @@
 ``bind_quote`` turns an approved quote into an active policy with a premium
 schedule; ``cancel_policy`` ends an active or lapsed policy with an audited
 reason; ``reinstate_policy`` brings a lapsed policy back. The spec's money and
-time rules around the last two (final accounting on cancellation, the 30-day
-reinstatement window) are not implemented; those tests are strict xfails.
+money rule for cancellation (final accounting) is not implemented; that test
+is a strict xfail. The 30-day reinstatement window is enforced.
 """
 
 from __future__ import annotations
@@ -243,26 +243,58 @@ async def test_reinstate_within_the_window_reactivates_and_audits() -> None:
     assert db.commits == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: specs.md §6.4 'Reinstated (within 30 days)' and the function's own "
-    "docstring (policy_service.py:412) - reinstate_policy has no date check, so a "
-    "policy that lapsed months ago (cancelled_at is the lapse time, set by "
-    "scheduler_service._lapse_policies_past_grace) is reinstated with no gap check.",
-)
-async def test_reinstate_after_the_30_day_window_is_refused() -> None:
-    pol = make_policy(PolicyStatus.lapsed, cancelled_at=datetime.now(UTC) - timedelta(days=45))
+def _days_ago(days: int) -> datetime:
+    """A lapse time ``days`` UTC calendar days before today (noon, so the
+    calendar day is stable however the test clock and the service's differ)."""
+    today = datetime.now(UTC).date() - timedelta(days=days)
+    return datetime(today.year, today.month, today.day, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("days", [0, 1, 29, 30])
+async def test_reinstate_is_allowed_through_day_30_of_the_lapse(days: int) -> None:
+    pol = make_policy(PolicyStatus.lapsed, cancelled_at=_days_ago(days), reason="lapsed")
     db = MemoryDB(pol)
-    try:
+    await policy_service.reinstate_policy(db, pol.id, make_user(UserRole.manager))
+    assert pol.status == PolicyStatus.active
+    assert db.commits == 1 and len(audits(db)) == 1
+
+
+@pytest.mark.parametrize("days", [31, 45, 400])
+async def test_reinstate_after_the_30_day_window_is_refused(days: int) -> None:
+    lapsed_at = _days_ago(days)
+    pol = make_policy(PolicyStatus.lapsed, cancelled_at=lapsed_at, reason="lapsed")
+    db = MemoryDB(pol)
+    with pytest.raises(AppError) as exc:
         await policy_service.reinstate_policy(db, pol.id, make_user(UserRole.manager))
-    except AppError as exc:
-        refused: AppError | None = exc
-    else:
-        refused = None
-    assert refused is not None, "a policy lapsed 45 days ago was reinstated"
-    assert refused.status_code == 409
+    assert exc.value.status_code == 409
+    assert exc.value.code == "REINSTATEMENT_WINDOW_CLOSED"
+    assert exc.value.details == {
+        "lapsed_at": lapsed_at.isoformat(),
+        "days_lapsed": days,
+        "window_days": 30,
+    }
     assert pol.status == PolicyStatus.lapsed
+    assert pol.cancelled_at == lapsed_at and pol.cancellation_reason == "lapsed"
+    assert db.commits == 0 and audits(db) == []
+
+
+async def test_reinstate_window_reads_a_naive_lapse_time_as_utc() -> None:
+    lapsed_at = _days_ago(31).replace(tzinfo=None)
+    pol = make_policy(PolicyStatus.lapsed, cancelled_at=lapsed_at)
+    with pytest.raises(AppError) as exc:
+        await policy_service.reinstate_policy(
+            MemoryDB(pol), pol.id, make_user(UserRole.manager)
+        )
+    assert exc.value.code == "REINSTATEMENT_WINDOW_CLOSED"
+
+
+async def test_lapsed_policy_without_a_lapse_time_is_not_refused_on_the_window() -> None:
+    # Legacy/seeded lapsed rows (scripts/seed_expanded.py) carry no cancelled_at,
+    # so there is no lapse date to measure from.
+    pol = make_policy(PolicyStatus.lapsed, cancelled_at=None)
+    db = MemoryDB(pol)
+    await policy_service.reinstate_policy(db, pol.id, make_user(UserRole.manager))
+    assert pol.status == PolicyStatus.active
 
 
 # --------------------------------------------------------------------------- #

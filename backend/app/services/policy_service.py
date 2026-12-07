@@ -41,6 +41,8 @@ from app.schemas.policy import (
 from app.services import audit_service, billing, notification_service
 
 _CENTS = Decimal("0.01")
+# specs.md §6.4: a lapsed policy can be "Reinstated (within 30 days)" of the lapse.
+REINSTATEMENT_WINDOW_DAYS = 30
 
 _FREQUENCY_INSTALLMENTS: dict[PaymentFrequency, int] = {
     PaymentFrequency.monthly: 12,
@@ -409,7 +411,13 @@ async def cancel_policy(
 async def reinstate_policy(
     db: AsyncSession, policy_id: uuid.UUID, actor: User
 ) -> Policy:
-    """Reinstate a lapsed policy (manager+). Specs: within 30 days of lapse."""
+    """Reinstate a lapsed policy (manager+). Specs: within 30 days of lapse.
+
+    The window counts UTC calendar days from the lapse (``cancelled_at``, set by
+    the nightly lapse sweep); day 30 is the last day a reinstatement is allowed.
+    A lapsed policy with no recorded lapse time (legacy or seeded rows) has no
+    provable lapse date, so it is not refused on the window.
+    """
     policy = await get_policy(db, policy_id)
     if policy.status != PolicyStatus.lapsed:
         raise AppError(
@@ -417,6 +425,23 @@ async def reinstate_policy(
             code="INVALID_POLICY_STATUS",
             status_code=409,
         )
+    if policy.cancelled_at is not None:
+        lapsed_at = policy.cancelled_at
+        if lapsed_at.tzinfo is None:
+            lapsed_at = lapsed_at.replace(tzinfo=UTC)
+        days_lapsed = (datetime.now(UTC).date() - lapsed_at.astimezone(UTC).date()).days
+        if days_lapsed > REINSTATEMENT_WINDOW_DAYS:
+            raise AppError(
+                f"Policy lapsed {days_lapsed} days ago; it can only be reinstated "
+                f"within {REINSTATEMENT_WINDOW_DAYS} days of the lapse.",
+                code="REINSTATEMENT_WINDOW_CLOSED",
+                status_code=409,
+                details={
+                    "lapsed_at": lapsed_at.isoformat(),
+                    "days_lapsed": days_lapsed,
+                    "window_days": REINSTATEMENT_WINDOW_DAYS,
+                },
+            )
     old_status = policy.status.value
     policy.status = PolicyStatus.active
     policy.cancellation_reason = None

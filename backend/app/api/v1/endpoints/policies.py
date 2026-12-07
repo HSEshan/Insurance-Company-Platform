@@ -109,7 +109,10 @@ async def cancel_policy(
     "/{policy_id}/reinstate",
     response_model=Envelope[PolicyRead],
     summary="Reinstate a policy",
-    description="Manager and up. Only lapsed or cancelled policies within the window.",
+    description=(
+        "Manager and up. Only lapsed policies, within 30 days of the lapse "
+        "(409 REINSTATEMENT_WINDOW_CLOSED after that)."
+    ),
     responses=error_responses(401, 403, 404, 409, 422),
 )
 async def reinstate_policy(

@@ -483,6 +483,41 @@ async def test_payout_records_exactly_the_approved_amount() -> None:
     assert db.commits == 1
 
 
+async def test_payout_writes_a_claim_paid_audit_row() -> None:
+    """specs.md §6.9: every write on claims and payments is audited (§6.8 names
+    the event ``claim.paid``)."""
+    manager = make_user(UserRole.manager)
+    claim = make_claim(status=ClaimStatus.approved)
+    claim.approved_amount = Decimal("3150.75")
+    db = FakeSession(claim)
+
+    await claim_service.pay_claim(db, claim.id, manager)
+
+    rows = [o for o in db.added if getattr(o, "action", None) == "claim.paid"]
+    assert len(rows) == 1
+    audit = rows[0]
+    assert audit.actor_id == manager.id
+    assert audit.entity_type == "claim" and audit.entity_id == claim.id
+    assert audit.old_value == {"status": "approved"}
+    assert audit.new_value == {
+        "status": "paid",
+        "final_payout": "3150.75",
+        "reference_number": f"PAY-{claim.claim_number}",
+    }
+
+
+@pytest.mark.parametrize("approved_amount", [None, Decimal("10")])
+async def test_refused_payout_writes_no_audit_row(approved_amount: Decimal | None) -> None:
+    # None: approved but no amount; Decimal: wrong status (already paid).
+    status = ClaimStatus.approved if approved_amount is None else ClaimStatus.paid
+    claim = make_claim(status=status)
+    claim.approved_amount = approved_amount
+    db = FakeSession(claim)
+    with pytest.raises(AppError):
+        await claim_service.pay_claim(db, claim.id, make_user(UserRole.manager))
+    assert "claim.paid" not in _actions(db)
+
+
 async def test_a_paid_claim_cannot_be_paid_twice() -> None:
     manager = make_user(UserRole.manager)
     claim = make_claim(status=ClaimStatus.approved)

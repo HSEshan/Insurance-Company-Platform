@@ -887,8 +887,22 @@ async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim
     if claim.approved_amount is None:
         raise AppError("Claim has no approved amount.", code="AMOUNT_REQUIRED")
 
+    old_status = claim.status.value
     claim.final_payout = claim.approved_amount
     claim.status = ClaimStatus.paid
+    await audit_service.record(
+        db,
+        action="claim.paid",
+        entity_type="claim",
+        entity_id=claim.id,
+        actor=actor,
+        old_value={"status": old_status},
+        new_value={
+            "status": ClaimStatus.paid.value,
+            "final_payout": str(claim.approved_amount),
+            "reference_number": f"PAY-{claim.claim_number}",
+        },
+    )
     db.add(
         Payment(
             claim_id=claim.id,

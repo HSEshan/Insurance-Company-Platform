@@ -400,24 +400,41 @@ async def test_only_disputed_claims_can_be_resolved(status: ClaimStatus) -> None
     assert exc.value.code == "INVALID_CLAIM_STATUS"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: specs.md §6.5 'All dispute decisions logged in audit trail' - "
-    "resolve_dispute writes no audit_logs row (approve/reject do).",
-)
 @pytest.mark.parametrize("uphold", [True, False])
 async def test_dispute_resolution_is_audited(uphold: bool) -> None:
+    """specs.md §6.5: 'All dispute decisions logged in audit trail'."""
     claim = make_claim(status=ClaimStatus.disputed)
+    manager = make_user(UserRole.manager)
     db = FakeSession(claim)
     await claim_service.resolve_dispute(
         db,
         claim.id,
-        make_user(UserRole.manager),
+        manager,
         ClaimResolveDispute(
             uphold_rejection=uphold, approved_amount=None if uphold else Decimal("900")
         ),
     )
-    assert any(a.startswith("claim.") for a in _actions(db))
+    audit = next(o for o in db.added if getattr(o, "action", None) == "claim.dispute_resolved")
+    assert audit.actor_id == manager.id
+    assert audit.entity_id == claim.id
+    assert audit.old_value == {"status": "disputed"}
+    if uphold:
+        assert audit.new_value == {"status": "rejected", "outcome": "upheld"}
+    else:
+        assert audit.new_value == {
+            "status": "approved", "outcome": "overturned", "approved_amount": "900"
+        }
+
+
+async def test_refused_dispute_resolution_writes_no_audit_row() -> None:
+    claim = make_claim(status=ClaimStatus.disputed)
+    db = FakeSession(claim)
+    with pytest.raises(AppError):
+        await claim_service.resolve_dispute(
+            db, claim.id, make_user(UserRole.manager),
+            ClaimResolveDispute(uphold_rejection=False),
+        )
+    assert "claim.dispute_resolved" not in _actions(db)
 
 
 # --------------------------------------------------------------------------- #

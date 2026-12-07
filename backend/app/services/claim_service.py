@@ -812,9 +812,12 @@ async def resolve_dispute(
             code="INVALID_CLAIM_STATUS",
             status_code=409,
         )
+    old_status = claim.status.value
+    new_value: dict[str, str]
     if payload.uphold_rejection:
         claim.status = ClaimStatus.rejected
         body = "Manager upheld the rejection."
+        new_value = {"status": ClaimStatus.rejected.value, "outcome": "upheld"}
     else:
         if payload.approved_amount is None:
             raise AppError(
@@ -828,6 +831,21 @@ async def resolve_dispute(
             f"Manager overturned rejection; approved amount "
             f"${payload.approved_amount}."
         )
+        new_value = {
+            "status": ClaimStatus.approved.value,
+            "outcome": "overturned",
+            "approved_amount": str(payload.approved_amount),
+        }
+    # specs.md §6.5: all dispute decisions are logged in the audit trail.
+    await audit_service.record(
+        db,
+        action="claim.dispute_resolved",
+        entity_type="claim",
+        entity_id=claim.id,
+        actor=actor,
+        old_value={"status": old_status},
+        new_value=new_value,
+    )
     db.add(
         ClaimNote(
             claim_id=claim.id,

@@ -63,12 +63,9 @@ def _serialize_ip(ip_address: str | None) -> str | None:
     """INET columns reject empty/garbage strings; drop anything unusable."""
     if not ip_address:
         return None
-    candidate = ip_address.strip()
-    if not candidate or candidate.lower() == "unknown":
-        return None
-    # X-Forwarded-For may contain a chain; keep the left-most hop.
-    candidate = candidate.split(",")[0].strip()
-    return candidate or None
+    # The middleware stores one validated address, but a chain can still come
+    # from other callers: keep the left-most hop and validate it.
+    return request_context.normalize_ip(ip_address.split(",")[0])
 
 
 async def record(
@@ -242,6 +239,19 @@ async def list_logs(
     return items, total
 
 
+# OWASP "CSV Injection": spreadsheet apps evaluate a cell that starts with one
+# of these as a formula. Audit cells carry attacker-influenced text (User-Agent
+# of a failed login, emails, JSON values), so every cell is neutralised.
+_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text.startswith(_FORMULA_PREFIXES):
+        return "'" + text
+    return text
+
+
 async def export_csv(
     db: AsyncSession,
     *,
@@ -287,21 +297,20 @@ async def export_csv(
         ]
     )
     for entry, email, _first, _last in rows:
-        writer.writerow(
-            [
-                str(entry.id),
-                entry.created_at.isoformat() if entry.created_at else "",
-                str(entry.actor_id) if entry.actor_id else "",
-                email or "",
-                entry.actor_role.value if entry.actor_role else "",
-                entry.action,
-                entry.entity_type,
-                str(entry.entity_id),
-                entry.old_value if entry.old_value is not None else "",
-                entry.new_value if entry.new_value is not None else "",
-                str(entry.ip_address) if entry.ip_address is not None else "",
-                entry.user_agent or "",
-                str(entry.request_id) if entry.request_id else "",
-            ]
-        )
+        cells: list[Any] = [
+            str(entry.id),
+            entry.created_at.isoformat() if entry.created_at else "",
+            str(entry.actor_id) if entry.actor_id else "",
+            email or "",
+            entry.actor_role.value if entry.actor_role else "",
+            entry.action,
+            entry.entity_type,
+            str(entry.entity_id),
+            entry.old_value if entry.old_value is not None else "",
+            entry.new_value if entry.new_value is not None else "",
+            str(entry.ip_address) if entry.ip_address is not None else "",
+            entry.user_agent or "",
+            str(entry.request_id) if entry.request_id else "",
+        ]
+        writer.writerow([_csv_cell(cell) for cell in cells])
     return buffer.getvalue()

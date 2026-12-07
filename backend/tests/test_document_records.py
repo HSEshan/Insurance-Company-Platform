@@ -163,35 +163,44 @@ async def test_recorded_size_comes_from_the_object_store(store: FakeStore) -> No
     assert db.commits == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: the MIME allowlist is only checked at presign time; record_document "
-    "stores any client-declared mime_type, so an image/jpeg presign can be recorded "
-    "as an executable.",
-)
-async def test_record_enforces_the_upload_type_allowlist(store: FakeStore) -> None:
+@pytest.mark.parametrize("mime_type", ["application/x-msdownload", None])
+async def test_record_enforces_the_upload_type_allowlist(
+    store: FakeStore, mime_type: str | None
+) -> None:
+    """Presign checks the allowlist but the presigned PUT does not bind the type,
+    so record must re-check it, with the same error as presign."""
     me = make_user(UserRole.customer)
     mine = customer_profile(me.id)
-    body = payload(mine, mime_type="application/x-msdownload", file_name="invoice.exe")
+    body = payload(mine, mime_type=mime_type, file_name="invoice.exe")
     store.sizes[(BUCKET, body.storage_key)] = 2048
+    db = FakeSession(mine)
     with pytest.raises(AppError) as exc:
-        await document_service.record_document(FakeSession(mine), me, body)
+        await document_service.record_document(db, me, body)
     assert exc.value.code == "UNSUPPORTED_MEDIA_TYPE"
+    assert exc.value.status_code == 415
+    assert db.commits == 0 and db.added == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: specs.md §6.9 audits documents on upload, verify and delete; "
-    "record_document writes no audit_logs row.",
-)
 async def test_upload_is_audited(store: FakeStore) -> None:
+    """specs.md §6.9 audits documents on upload, verify and delete."""
     me = make_user(UserRole.customer)
     mine = customer_profile(me.id)
     body = payload(mine)
     store.sizes[(BUCKET, body.storage_key)] = 2048
     db = FakeSession(mine)
     await document_service.record_document(db, me, body)
-    assert any(getattr(o, "action", "").startswith("document.") for o in db.added)
+    audit = next(o for o in db.added if getattr(o, "action", None) == "document.uploaded")
+    assert audit.actor_id == me.id
+    assert audit.entity_type == "document"
+    assert audit.new_value == {
+        "file_name": "license.jpg",
+        "mime_type": "image/jpeg",
+        "document_type": DocumentType.id_document.value,
+        "file_size_bytes": 2048,
+        "owner_type": "customer",
+        "owner_id": str(mine.id),
+    }
+    assert db.commits == 1
 
 
 # --------------------------------------------------------------------------- #

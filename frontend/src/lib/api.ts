@@ -78,6 +78,16 @@ api.interceptors.response.use(
   },
 );
 
+/**
+ * End the session on the server. Sends the refresh token so the server can
+ * revoke it too (sessions from before server-side logout are revoked by token).
+ * Callers should clear local auth state whether or not this succeeds.
+ */
+export async function logoutSession(): Promise<void> {
+  const { refreshToken } = useAuthStore.getState();
+  await api.post("/auth/logout", refreshToken ? { refresh_token: refreshToken } : {});
+}
+
 /** Extract a human-readable message from an Axios error envelope. */
 export function getErrorMessage(error: unknown, fallback = "Something went wrong."): string {
   if (error instanceof AxiosError) {

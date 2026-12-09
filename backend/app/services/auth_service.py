@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import jwt
 from redis.asyncio import Redis
@@ -28,7 +29,7 @@ from app.models.user import User
 from app.schemas.auth import AuthResult, LoginResult, RegisterRequest, TokenPair
 from app.schemas.mfa import CodeDispatch, MfaChallenge
 from app.schemas.user import ChangePasswordRequest, UserRead
-from app.services import audit_service, mfa_service
+from app.services import audit_service, mfa_service, session_service
 from app.services.delivery import mask_email, mask_phone
 
 
@@ -36,14 +37,19 @@ def _lockout_key(email: str) -> str:
     return f"login:attempts:{email.lower()}"
 
 
-def _build_token_pair(user: User) -> TokenPair:
+def _build_token_pair(user: User, sid: str | None = None) -> TokenPair:
     # ``pwf`` ties both tokens to the current password: a change or reset
     # revokes every existing session (see ``token_matches_password``).
-    pwf = {"pwf": password_fingerprint(user.hashed_password)}
-    claims = {"role": user.role.value, "email": user.email, **pwf}
+    # ``sid`` names the session so logout can revoke it (``session_service``);
+    # omit it to start a new session, pass it to continue one on refresh.
+    common = {
+        "pwf": password_fingerprint(user.hashed_password),
+        "sid": sid or str(uuid.uuid4()),
+    }
+    claims = {"role": user.role.value, "email": user.email, **common}
     return TokenPair(
         access_token=create_access_token(str(user.id), extra_claims=claims),
-        refresh_token=create_refresh_token(str(user.id), extra_claims=pwf),
+        refresh_token=create_refresh_token(str(user.id), extra_claims=common),
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
 
@@ -339,7 +345,9 @@ async def change_password(
     return AuthResult(user=UserRead.model_validate(user), tokens=_build_token_pair(user))
 
 
-async def refresh_tokens(db: AsyncSession, refresh_token: str) -> TokenPair:
+async def refresh_tokens(
+    db: AsyncSession, redis: Redis, refresh_token: str
+) -> TokenPair:
     try:
         payload = decode_token(refresh_token)
     except jwt.PyJWTError:
@@ -363,5 +371,41 @@ async def refresh_tokens(db: AsyncSession, refresh_token: str) -> TokenPair:
         raise AuthError(
             "Session expired. Please sign in again.", code="INVALID_REFRESH"
         )
+    if await session_service.is_revoked(redis, payload):
+        raise AuthError(
+            "Session ended. Please sign in again.", code="INVALID_REFRESH"
+        )
 
-    return _build_token_pair(user)
+    # Same session: a logout revokes this pair and every earlier one together.
+    return _build_token_pair(user, sid=session_service.session_id(payload))
+
+
+async def logout(
+    redis: Redis, user: User, access_token: str, refresh_token: str | None
+) -> None:
+    """Revoke the caller's session server-side (see ``session_service``).
+
+    ``access_token`` has already been validated by ``get_current_user``. The
+    refresh token is optional and best-effort: one that is expired, malformed or
+    belongs to someone else is ignored, since it either can't be used anyway or
+    isn't the caller's to revoke.
+    """
+    payloads: list[dict[str, Any]] = []
+    try:
+        payloads.append(decode_token(access_token))
+    except jwt.PyJWTError:
+        # Validated a moment ago by get_current_user, but it can expire in
+        # between. The refresh token (same session) still ends the session.
+        pass
+    if refresh_token:
+        try:
+            refresh = decode_token(refresh_token)
+        except jwt.PyJWTError:
+            refresh = None
+        if (
+            refresh is not None
+            and refresh.get("type") == "refresh"
+            and refresh.get("sub") == str(user.id)
+        ):
+            payloads.append(refresh)
+    await session_service.revoke(redis, *payloads)

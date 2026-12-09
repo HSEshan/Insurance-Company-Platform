@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Body, Depends, status
+from fastapi.security import HTTPAuthorizationCredentials
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import bearer_scheme, get_current_user
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.core.redis_client import get_redis
@@ -16,6 +17,7 @@ from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
     LoginResult,
+    LogoutRequest,
     RefreshRequest,
     RegisterRequest,
     ResetPasswordRequest,
@@ -68,13 +70,18 @@ async def login(
     "/refresh",
     response_model=Envelope[TokenPair],
     summary="Refresh tokens",
-    description="Exchanges a valid refresh token for a new token pair.",
+    description=(
+        "Exchanges a valid refresh token for a new token pair in the same session. "
+        "Refresh tokens of a logged-out session are rejected with 401."
+    ),
     responses=error_responses(401, 422),
 )
 async def refresh(
-    payload: RefreshRequest, db: AsyncSession = Depends(get_db)
+    payload: RefreshRequest,
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> dict:
-    tokens = await auth_service.refresh_tokens(db, payload.refresh_token)
+    tokens = await auth_service.refresh_tokens(db, redis, payload.refresh_token)
     return ok(tokens)
 
 
@@ -82,12 +89,30 @@ async def refresh(
     "/logout",
     response_model=Envelope[dict],
     summary="Log out",
-    description="Client-side logout acknowledgement; the client discards its tokens.",
-    responses=error_responses(401, 403),
+    description=(
+        "Revokes the caller's session server-side: the access token and every refresh "
+        "token of the session (including ones already rotated away) are rejected with "
+        "401 from then on. Send the current `refresh_token` in the body so sessions "
+        "started before session ids existed are revoked too; the body is optional. "
+        "Returns 503 if the revocation store is unavailable; the client should discard "
+        "its tokens either way."
+    ),
+    responses=error_responses(401, 403, 422, 503),
 )
-async def logout(_: User = Depends(get_current_user)) -> dict:
-    # Tokens are stateless; the client discards them. A Redis blocklist can be
-    # layered in here for true server-side revocation in a later phase.
+async def logout(
+    payload: LogoutRequest | None = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    redis: Redis = Depends(get_redis),
+) -> dict:
+    # ``get_current_user`` has validated this same bearer token.
+    assert credentials is not None
+    await auth_service.logout(
+        redis,
+        current_user,
+        credentials.credentials,
+        payload.refresh_token if payload else None,
+    )
     return ok({"message": "Logged out successfully."})
 
 

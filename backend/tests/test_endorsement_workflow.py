@@ -362,16 +362,6 @@ async def test_decided_endorsement_cannot_be_rejected() -> None:
 # --------------------------------------------------------------------------- #
 # Bugs (strict xfail)                                                          #
 # --------------------------------------------------------------------------- #
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "BUG (High): endorsements.endorsement_number is String(20) (models/policy.py:185), "
-        "but numbers are 'END-{policy_number}-NNN'. A real policy number such as "
-        "AUTO-2026-004201 gives 24 characters, so Postgres rejects every INSERT "
-        "(StringDataRightTruncation -> 500): no endorsement can be requested."
-    ),
-)
 async def test_generated_endorsement_number_fits_its_column() -> None:
     pol = make_policy()
     end = await endorsement_service.create_endorsement(
@@ -380,6 +370,8 @@ async def test_generated_endorsement_number_fits_its_column() -> None:
     limit = Endorsement.__table__.c.endorsement_number.type.length
     assert end.endorsement_number is not None
     assert len(end.endorsement_number) <= limit, (end.endorsement_number, limit)
+    # The longest possible number (a policy_number at its 30-char limit) must fit too.
+    assert len("END-") + 30 + len("-999") <= limit
 
 
 @pytest.mark.xfail(

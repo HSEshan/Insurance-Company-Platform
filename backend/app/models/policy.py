@@ -182,7 +182,7 @@ class Endorsement(Base, UUIDMixin, TimestampMixin):
     policy_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
     )
-    endorsement_number: Mapped[str | None] = mapped_column(String(20))
+    endorsement_number: Mapped[str | None] = mapped_column(String(40))
     type: Mapped[EndorsementType] = mapped_column(
         SQLEnum(EndorsementType, name="endorsement_type"), nullable=False
     )

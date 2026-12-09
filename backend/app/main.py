@@ -135,10 +135,15 @@ async def add_request_context(request: Request, call_next):
 
 
 def _error_response(
-    status_code: int, code: str, message: str, details: dict | None = None
+    status_code: int,
+    code: str,
+    message: str,
+    details: dict | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
+        headers=headers,
         content={
             "success": False,
             "data": None,
@@ -150,7 +155,13 @@ def _error_response(
 
 @app.exception_handler(AppError)
 async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
-    return _error_response(exc.status_code, exc.code, exc.message, exc.details)
+    return _error_response(
+        exc.status_code,
+        exc.code,
+        exc.message,
+        exc.details,
+        getattr(exc, "headers", None),
+    )
 
 
 @app.exception_handler(StarletteHTTPException)

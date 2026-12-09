@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import bearer_scheme, get_current_user
 from app.api.openapi_docs import error_responses
+from app.api.rate_limit import limit_by_ip
+from app.core import rate_limit
 from app.core.database import get_db
 from app.core.redis_client import get_redis
 from app.models.user import User
@@ -53,7 +55,8 @@ async def register(
         "Exchanges email and password for tokens, or returns an MFA challenge when 2FA is "
         "enabled."
     ),
-    responses=error_responses(401, 403, 422),
+    responses=error_responses(401, 403, 422, 429),
+    dependencies=[Depends(limit_by_ip(rate_limit.LOGIN))],
 )
 async def login(
     payload: LoginRequest,
@@ -121,7 +124,8 @@ async def logout(
     response_model=Envelope[dict],
     summary="Request a password reset",
     description="Always returns the same message so account existence is not revealed.",
-    responses=error_responses(422),
+    responses=error_responses(422, 429),
+    dependencies=[Depends(limit_by_ip(rate_limit.FORGOT_PASSWORD))],
 )
 async def forgot_password(
     payload: ForgotPasswordRequest,
@@ -137,7 +141,8 @@ async def forgot_password(
     response_model=Envelope[dict],
     summary="Reset password with a token",
     description="Completes a password reset and revokes earlier sessions.",
-    responses=error_responses(400, 401, 403, 422),
+    responses=error_responses(400, 401, 403, 422, 429),
+    dependencies=[Depends(limit_by_ip(rate_limit.RESET_PASSWORD))],
 )
 async def reset_password(
     payload: ResetPasswordRequest,

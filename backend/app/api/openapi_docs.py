@@ -22,6 +22,8 @@ _ERROR_DESCRIPTIONS: dict[int, str] = {
     415: "The file type is not on the upload allowlist (`UNSUPPORTED_MEDIA_TYPE`).",
     422: "Request validation failed (`VALIDATION_ERROR`); `error.details.errors` lists "
     "the failing fields.",
+    429: "Too many requests from this client or account (`RATE_LIMITED`); retry after "
+    "the `Retry-After` header's seconds.",
     503: "A backing service is temporarily unavailable; retry shortly.",
 }
 

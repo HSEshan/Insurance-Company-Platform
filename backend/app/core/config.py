@@ -58,6 +58,8 @@ class Settings(BaseSettings):
 
     # --- Auth hardening ---
     MAX_LOGIN_ATTEMPTS: int = 5
+    # Per-IP / per-user request limits on auth endpoints (core/rate_limit.py).
+    RATE_LIMIT_ENABLED: bool = True
     LOGIN_LOCKOUT_MINUTES: int = 15
     # Emailed "forgot password" links (signed, single-use via a password-hash
     # fingerprint). Requests per address are throttled by the cooldown.

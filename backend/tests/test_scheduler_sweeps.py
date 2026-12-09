@@ -1,0 +1,460 @@
+"""Nightly sweeps (scheduler_service): overdue premiums, lapses, storage cleanup.
+
+``check_overdue_premiums`` runs against ``MemoryDB`` with the real
+notification_service, so the "notify once" lookup and the lapse query evaluate
+real WHERE clauses. Payments are supplied through a patched ``paid_to_date``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.core import storage
+from app.core.config import settings
+from app.core.storage import Bucket, StoredObject
+from app.models.billing import PremiumSchedule
+from app.models.customer import Customer
+from app.models.enums import (
+    NotificationType,
+    PaymentFrequency,
+    PolicyStatus,
+    PolicyType,
+    PremiumScheduleStatus,
+)
+from app.models.notification import Notification
+from app.models.policy import Policy
+from app.services import billing, notification_service, scheduler_service
+from tests.memory_db import MemoryDB
+
+TODAY = date(2026, 12, 9)
+GRACE = settings.PREMIUM_LAPSE_DAYS
+
+
+class Ledger:
+    def __init__(self) -> None:
+        self.paid: dict[uuid.UUID, Decimal] = {}
+        self.queued: list[uuid.UUID] = []
+        self.commits_at_queue: list[int] = []
+        self.db: MemoryDB | None = None
+
+    async def paid_to_date(self, _db, schedule_id: uuid.UUID) -> Decimal:
+        return self.paid.get(schedule_id, Decimal("0"))
+
+    def queue(self, nid: uuid.UUID) -> None:
+        self.queued.append(nid)
+        self.commits_at_queue.append(self.db.commits if self.db else -1)
+
+
+@pytest.fixture(autouse=True)
+def ledger(monkeypatch: pytest.MonkeyPatch) -> Ledger:
+    box = Ledger()
+    monkeypatch.setattr(billing, "paid_to_date", box.paid_to_date)
+    monkeypatch.setattr(notification_service, "queue_email", box.queue)
+    return box
+
+
+def make_customer() -> Customer:
+    return Customer(id=uuid.uuid4(), user_id=uuid.uuid4(), date_of_birth=date(1980, 1, 1))
+
+
+def make_policy(
+    customer: Customer, status: PolicyStatus = PolicyStatus.active, number: str = "000001"
+) -> Policy:
+    return Policy(
+        id=uuid.uuid4(),
+        policy_number=f"AUTO-2026-{number}",
+        customer_id=customer.id,
+        policy_type=PolicyType.auto,
+        status=status,
+        effective_date=TODAY - timedelta(days=200),
+        expiration_date=TODAY + timedelta(days=165),
+        annual_premium=Decimal("1200.00"),
+        payment_frequency=PaymentFrequency.monthly,
+    )
+
+
+def make_installment(
+    policy: Policy,
+    due: date,
+    status: PremiumScheduleStatus = PremiumScheduleStatus.due,
+    amount: str = "100.00",
+) -> PremiumSchedule:
+    return PremiumSchedule(
+        id=uuid.uuid4(),
+        policy_id=policy.id,
+        due_date=due,
+        amount_due=Decimal(amount),
+        status=status,
+    )
+
+
+def notes(db: MemoryDB, kind: NotificationType) -> list[Notification]:
+    return [n for n in db.added_of(Notification) if n.type == kind]
+
+
+# --------------------------------------------------------------------------- #
+# overdue marking                                                              #
+# --------------------------------------------------------------------------- #
+async def test_past_due_unpaid_installment_is_marked_and_notified_once(ledger: Ledger) -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(pol, TODAY - timedelta(days=3))
+    db = MemoryDB(cust, pol, inst)
+    ledger.db = db
+
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+
+    assert inst.status == PremiumScheduleStatus.overdue
+    assert result == scheduler_service.OverdueSweepResult(1, 1, 0)
+    [note] = notes(db, NotificationType.payment_overdue)
+    assert note.user_id == cust.user_id and note.related_entity_id == inst.id
+    assert "$100.00" in note.body and pol.policy_number in note.body
+    assert ledger.queued == [note.id] and ledger.commits_at_queue == [1]
+
+    # Re-running the sweep does not notify again.
+    again = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert again.marked_overdue == 0 and again.notifications == 0
+    assert len(notes(db, NotificationType.payment_overdue)) == 1
+
+
+async def test_rerun_after_partial_failure_does_not_duplicate_notice(ledger: Ledger) -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(pol, TODAY - timedelta(days=2), PremiumScheduleStatus.upcoming)
+    earlier = Notification(
+        id=uuid.uuid4(),
+        user_id=cust.user_id,
+        type=NotificationType.payment_overdue,
+        related_entity_id=inst.id,
+        is_read=False,
+    )
+    db = MemoryDB(cust, pol, inst, earlier)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert inst.status == PremiumScheduleStatus.overdue
+    assert result.marked_overdue == 1 and result.notifications == 0
+    assert ledger.queued == []
+
+
+async def test_installment_paid_in_full_is_settled_not_overdue(ledger: Ledger) -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(pol, TODAY - timedelta(days=5), PremiumScheduleStatus.overdue)
+    ledger.paid[inst.id] = Decimal("100.00")
+    db = MemoryDB(cust, pol, inst)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert inst.status == PremiumScheduleStatus.paid
+    assert result.marked_overdue == 0 and db.added_of(Notification) == []
+
+
+async def test_due_today_and_future_installments_are_not_touched() -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    today_inst = make_installment(pol, TODAY, PremiumScheduleStatus.due)
+    future = make_installment(pol, TODAY + timedelta(days=10), PremiumScheduleStatus.upcoming)
+    db = MemoryDB(cust, pol, today_inst, future)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert today_inst.status == PremiumScheduleStatus.due
+    assert future.status == PremiumScheduleStatus.upcoming
+    assert result == scheduler_service.OverdueSweepResult(0, 0, 0)
+    assert db.commits == 1
+
+
+@pytest.mark.parametrize("status", [PremiumScheduleStatus.paid, PremiumScheduleStatus.waived])
+async def test_closed_installments_are_ignored(status: PremiumScheduleStatus) -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(pol, TODAY - timedelta(days=60), status)
+    db = MemoryDB(cust, pol, inst)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert inst.status == status and pol.status == PolicyStatus.active
+    assert result == scheduler_service.OverdueSweepResult(0, 0, 0)
+
+
+async def test_orphan_installment_is_marked_without_notice() -> None:
+    inst = PremiumSchedule(
+        id=uuid.uuid4(),
+        policy_id=uuid.uuid4(),
+        due_date=TODAY - timedelta(days=1),
+        amount_due=Decimal("50"),
+        status=PremiumScheduleStatus.due,
+    )
+    db = MemoryDB(inst)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert inst.status == PremiumScheduleStatus.overdue
+    assert result.marked_overdue == 1 and result.notifications == 0
+
+
+async def test_customer_without_login_gets_no_notice() -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(pol, TODAY - timedelta(days=1))
+    db = MemoryDB(pol, inst)  # no customer row -> no user id
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert result.marked_overdue == 1 and result.notifications == 0
+    assert db.added_of(Notification) == []
+
+
+async def test_default_today_is_used_when_not_given() -> None:
+    result = await scheduler_service.check_overdue_premiums(MemoryDB())
+    assert result == scheduler_service.OverdueSweepResult(0, 0, 0)
+
+
+# --------------------------------------------------------------------------- #
+# lapse                                                                        #
+# --------------------------------------------------------------------------- #
+async def test_policy_lapses_once_the_grace_window_has_passed(ledger: Ledger) -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    due = TODAY - timedelta(days=GRACE)
+    inst = make_installment(pol, due, PremiumScheduleStatus.overdue)
+    db = MemoryDB(cust, pol, inst)
+    ledger.db = db
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+
+    assert pol.status == PolicyStatus.lapsed and result.lapsed_policies == 1
+    assert pol.cancellation_reason == (
+        f"Non-payment: installment due {due.isoformat()} unpaid for {GRACE}+ days."
+    )
+    assert pol.cancelled_at is not None and pol.cancelled_at.tzinfo is not None
+    [lapse] = notes(db, NotificationType.policy_lapsed)
+    assert lapse.user_id == cust.user_id and lapse.related_entity_id == pol.id
+    assert "30 days" in lapse.body
+    assert lapse.id in ledger.queued and ledger.commits_at_queue == [1]
+
+
+async def test_one_day_inside_the_grace_window_does_not_lapse() -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(
+        pol, TODAY - timedelta(days=GRACE - 1), PremiumScheduleStatus.overdue
+    )
+    db = MemoryDB(cust, pol, inst)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.status == PolicyStatus.active and result.lapsed_policies == 0
+
+
+async def test_partially_paid_installment_still_lapses(ledger: Ledger) -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 5), PremiumScheduleStatus.overdue
+    )
+    ledger.paid[inst.id] = Decimal("99.99")
+    db = MemoryDB(cust, pol, inst)
+    await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.status == PolicyStatus.lapsed
+
+
+async def test_status_drift_with_no_real_balance_does_not_lapse(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lapse step re-checks the ledger even if the status says overdue."""
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 5), PremiumScheduleStatus.overdue
+    )
+    db = MemoryDB(cust, pol, inst)
+    calls = {"n": 0}
+
+    async def paid(_db, _sid):
+        # First call (overdue sweep) sees nothing; the lapse re-check sees it paid.
+        calls["n"] += 1
+        return Decimal("0") if calls["n"] == 1 else Decimal("100")
+
+    monkeypatch.setattr(billing, "paid_to_date", paid)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.status == PolicyStatus.active and result.lapsed_policies == 0
+
+
+@pytest.mark.parametrize(
+    "status", [PolicyStatus.lapsed, PolicyStatus.cancelled, PolicyStatus.expired]
+)
+async def test_only_active_policies_are_lapsed(status: PolicyStatus) -> None:
+    cust = make_customer()
+    pol = make_policy(cust, status)
+    inst = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 10), PremiumScheduleStatus.overdue
+    )
+    db = MemoryDB(cust, pol, inst)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.status == status and result.lapsed_policies == 0
+    assert notes(db, NotificationType.policy_lapsed) == []
+
+
+async def test_lapse_uses_the_oldest_unpaid_installment() -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    newer = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 1), PremiumScheduleStatus.overdue
+    )
+    older = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 31), PremiumScheduleStatus.overdue
+    )
+    db = MemoryDB(cust, pol, newer, older)
+    await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.cancellation_reason and older.due_date.isoformat() in pol.cancellation_reason
+
+
+async def test_lapse_without_customer_login_still_lapses() -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    inst = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 2), PremiumScheduleStatus.overdue
+    )
+    db = MemoryDB(pol, inst)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.status == PolicyStatus.lapsed and result.lapsed_policies == 1
+
+
+async def test_sweep_lapses_each_delinquent_policy_independently() -> None:
+    cust = make_customer()
+    bad = make_policy(cust, number="000001")
+    good = make_policy(cust, number="000002")
+    db = MemoryDB(
+        cust,
+        bad,
+        good,
+        make_installment(
+            bad, TODAY - timedelta(days=GRACE + 3), PremiumScheduleStatus.overdue
+        ),
+        make_installment(good, TODAY - timedelta(days=3)),
+    )
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert bad.status == PolicyStatus.lapsed and good.status == PolicyStatus.active
+    assert result.lapsed_policies == 1 and result.marked_overdue == 1
+
+
+# --------------------------------------------------------------------------- #
+# storage cleanup                                                              #
+# --------------------------------------------------------------------------- #
+class _Rows:
+    def __init__(self, rows: list[tuple[str, str]]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[tuple[str, str]]:
+        return self._rows
+
+
+class _DocDB:
+    def __init__(self, known: list[tuple[str, str]]) -> None:
+        self.known = known
+
+    async def execute(self, _stmt):
+        return _Rows(self.known)
+
+
+class FakeStore:
+    def __init__(self, objects: dict[str, list[StoredObject]]) -> None:
+        self.objects = objects
+        self.removed: dict[str, list[str]] = {}
+
+    async def list_objects(self, bucket: str, *, prefix: str = "") -> list[StoredObject]:
+        return list(self.objects.get(bucket, []))
+
+    async def remove_objects(self, bucket: str, keys: list[str]) -> None:
+        self.removed.setdefault(bucket, []).extend(keys)
+
+
+def obj(key: str, age: timedelta | None) -> StoredObject:
+    modified = None if age is None else datetime.now(UTC) - age
+    return StoredObject(key=key, last_modified=modified, size=10)
+
+
+async def test_cleanup_purges_old_temp_uploads_and_aged_orphans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grace = timedelta(minutes=settings.ORPHAN_OBJECT_GRACE_MINUTES)
+    store = FakeStore(
+        {
+            Bucket.temp_uploads.value: [
+                obj("t/old", timedelta(hours=25)),
+                obj("t/new", timedelta(hours=1)),
+                obj("t/unknown", None),
+            ],
+            Bucket.policy_documents.value: [
+                obj("p/known", timedelta(days=30)),
+                obj("p/orphan-old", grace + timedelta(minutes=5)),
+                obj("p/orphan-fresh", grace - timedelta(minutes=5)),
+            ],
+            Bucket.claim_documents.value: [obj("c/known", timedelta(days=3))],
+            Bucket.customer_documents.value: [
+                # A key known in another bucket is still an orphan here.
+                obj("p/known", timedelta(days=2)),
+            ],
+        }
+    )
+    monkeypatch.setattr(storage, "list_objects", store.list_objects)
+    monkeypatch.setattr(storage, "remove_objects", store.remove_objects)
+    db = _DocDB(
+        [
+            (Bucket.policy_documents.value, "p/known"),
+            (Bucket.claim_documents.value, "c/known"),
+        ]
+    )
+    result = await scheduler_service.cleanup_storage(db)  # type: ignore[arg-type]
+    assert result == scheduler_service.CleanupResult(temp_deleted=1, orphan_deleted=2)
+    assert store.removed == {
+        Bucket.temp_uploads.value: ["t/old"],
+        Bucket.policy_documents.value: ["p/orphan-old"],
+        Bucket.customer_documents.value: ["p/known"],
+    }
+
+
+async def test_cleanup_with_nothing_stale_removes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = FakeStore({Bucket.temp_uploads.value: [obj("t/new", timedelta(minutes=1))]})
+    monkeypatch.setattr(storage, "list_objects", store.list_objects)
+    monkeypatch.setattr(storage, "remove_objects", store.remove_objects)
+    result = await scheduler_service.cleanup_storage(_DocDB([]))  # type: ignore[arg-type]
+    assert result == scheduler_service.CleanupResult(0, 0) and store.removed == {}
+
+
+# --------------------------------------------------------------------------- #
+# Bugs (strict xfail)                                                          #
+# --------------------------------------------------------------------------- #
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "BUG: the overdue sweep does not look at the policy's status. cancel_policy "
+        "leaves future installments open, so after a cancellation every later "
+        "installment is marked overdue and the customer is told to pay 'to avoid a "
+        "lapse' on a policy that no longer exists."
+    ),
+)
+async def test_cancelled_policy_installments_are_not_chased() -> None:
+    cust = make_customer()
+    pol = make_policy(cust, PolicyStatus.cancelled)
+    inst = make_installment(pol, TODAY - timedelta(days=2), PremiumScheduleStatus.upcoming)
+    db = MemoryDB(cust, pol, inst)
+    await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert notes(db, NotificationType.payment_overdue) == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "BUG (spec): specs.md §6.8 sends policy.lapsed to the customer, their agent "
+        "and a manager; the sweep notifies only the customer."
+    ),
+)
+async def test_lapse_notifies_the_policys_agent() -> None:
+    cust = make_customer()
+    pol = make_policy(cust)
+    pol.agent_id = uuid.uuid4()
+    inst = make_installment(
+        pol, TODAY - timedelta(days=GRACE + 1), PremiumScheduleStatus.overdue
+    )
+    db = MemoryDB(cust, pol, inst)
+    await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert pol.status == PolicyStatus.lapsed
+    assert [n.user_id for n in notes(db, NotificationType.policy_lapsed)].count(
+        pol.agent_id
+    ) == 1

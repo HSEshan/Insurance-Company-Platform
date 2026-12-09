@@ -81,6 +81,8 @@ def _matches(row: object, clause: Any) -> bool:
 class _Result:
     def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
+        # Like CursorResult.rowcount for UPDATE: the number of rows matched.
+        self.rowcount = len(rows)
 
     def all(self) -> list[Any]:
         return list(self._rows)

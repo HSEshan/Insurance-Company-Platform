@@ -39,6 +39,7 @@ from app.models.user import User
 from app.schemas.staff import StaffCreate, StaffDeactivate, StaffUpdate
 from app.services import auth_service, email_service, staff_service
 from tests.memory_db import MemoryDB
+from tests.test_mfa import FakeRedis
 
 STAFF = [UserRole.agent, UserRole.adjuster, UserRole.manager, UserRole.super_admin]
 NON_ADMINS = [UserRole.customer, UserRole.agent, UserRole.adjuster, UserRole.manager]
@@ -700,7 +701,9 @@ async def test_deactivated_staff_lose_api_access_immediately() -> None:
     await staff_service.deactivate_staff(db, admin, agent.id, StaffDeactivate())
     with pytest.raises(HTTPException) as exc:
         await get_current_user(
-            HTTPAuthorizationCredentials(scheme="Bearer", credentials=tokens.access_token), db
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials=tokens.access_token),
+            db,
+            FakeRedis(),
         )
     assert exc.value.status_code == 403
 
@@ -774,6 +777,8 @@ async def test_reset_replaces_the_password_and_kills_old_sessions(outbox: Outbox
     # password fingerprint no longer matches.
     with pytest.raises(HTTPException) as exc:
         await get_current_user(
-            HTTPAuthorizationCredentials(scheme="Bearer", credentials=stolen.access_token), db
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials=stolen.access_token),
+            db,
+            FakeRedis(),
         )
     assert exc.value.status_code == 401

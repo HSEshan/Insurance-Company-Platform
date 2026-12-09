@@ -24,7 +24,7 @@ from app.core.security import (
 )
 from app.models.enums import UserRole
 from app.services import auth_service, password_reset_service
-from tests.test_mfa import make_user
+from tests.test_mfa import FakeRedis, make_user
 from tests.test_password_reset import FakeSession
 
 
@@ -53,7 +53,7 @@ def _access_payload(user, **overrides) -> dict:
 async def _rejected(token: str | None, db: FakeSession) -> HTTPException:
     creds = _bearer(token) if token is not None else None
     with pytest.raises(HTTPException) as exc:
-        await get_current_user(creds, db)
+        await get_current_user(creds, db, FakeRedis())
     return exc.value
 
 
@@ -154,7 +154,7 @@ async def test_role_claim_in_token_is_not_trusted() -> None:
     """The role comes from the database row, not the (signed) token claims."""
     user = make_user(role=UserRole.customer)
     token = _sign(_access_payload(user, role=UserRole.super_admin.value))
-    resolved = await get_current_user(_bearer(token), FakeSession(user))
+    resolved = await get_current_user(_bearer(token), FakeSession(user), FakeRedis())
     assert resolved.role == UserRole.customer
     with pytest.raises(HTTPException) as exc:
         await require_roles(UserRole.super_admin)(resolved)
@@ -162,20 +162,20 @@ async def test_role_claim_in_token_is_not_trusted() -> None:
 
 
 async def test_optional_user_is_none_without_a_token() -> None:
-    assert await get_optional_user(None, FakeSession(make_user())) is None
+    assert await get_optional_user(None, FakeSession(make_user()), FakeRedis()) is None
 
 
 async def test_optional_user_still_rejects_a_bad_token() -> None:
     """An invalid token is a 401, not a silent downgrade to anonymous."""
     with pytest.raises(HTTPException) as exc:
-        await get_optional_user(_bearer("garbage"), FakeSession(make_user()))
+        await get_optional_user(_bearer("garbage"), FakeSession(make_user()), FakeRedis())
     assert exc.value.status_code == 401
 
 
 async def test_optional_user_resolves_a_valid_token() -> None:
     user = make_user()
     token = auth_service._build_token_pair(user).access_token
-    assert await get_optional_user(_bearer(token), FakeSession(user)) is user
+    assert await get_optional_user(_bearer(token), FakeSession(user), FakeRedis()) is user
 
 
 @pytest.mark.parametrize("role", list(UserRole))

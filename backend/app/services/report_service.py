@@ -788,12 +788,25 @@ async def loss_ratio_by_line(
     return rows
 
 
+# OWASP "CSV Injection": a spreadsheet evaluates a text cell starting with one of
+# these as a formula. Names and numbers typed by users (agent names, policy and
+# claim numbers) are text, so they are prefixed with a quote, as the audit export
+# does. Numbers, dates and booleans are left alone so the columns stay numeric.
+_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_cell(value: Any) -> Any:
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def _csv_from_rows(headers: list[str], rows: list[list[Any]]) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(headers)
     for row in rows:
-        writer.writerow(row)
+        writer.writerow([_csv_cell(cell) for cell in row])
     return buffer.getvalue()
 
 

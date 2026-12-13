@@ -57,3 +57,50 @@ def test_fill_month_counts_defaults_missing_months_to_zero() -> None:
 def test_year_month_accepts_datetime() -> None:
     assert year_month(date(2026, 8, 13)) == "2026-08"
     assert year_month(datetime(2026, 8, 1, 0, 0)) == "2026-08"
+
+
+def test_report_csv_neutralises_formula_text_but_keeps_numbers() -> None:
+    import csv
+    import io
+
+    from app.services.report_service import _csv_from_rows
+
+    text = _csv_from_rows(
+        ["agent_name", "premium", "delta", "flag", "note"],
+        [["=HYPERLINK(\"x\")", Decimal("-5.00"), -3, True, "@SUM(A1)"],
+         ["Ann Lee", Decimal("10"), 2, False, "-1+2"]],
+    )
+    rows = list(csv.reader(io.StringIO(text)))
+    assert rows[1] == ["'=HYPERLINK(\"x\")", "-5.00", "-3", "True", "'@SUM(A1)"]
+    assert rows[2] == ["Ann Lee", "10", "2", "False", "'-1+2"]
+
+
+async def test_customer_policy_history_export_escapes_the_agent_name() -> None:
+    import csv
+    import io
+    from types import SimpleNamespace
+
+    from app.models.enums import PolicyStatus, PolicyType
+    from app.services.report_service import export_customer_policy_history_csv
+
+    row = (
+        "AUTO-2026-000001",
+        PolicyType.auto,
+        PolicyStatus.active,
+        date(2026, 1, 1),
+        date(2027, 1, 1),
+        Decimal("1200.00"),
+        "=cmd",
+        "Smith",
+    )
+
+    class _DB:
+        async def execute(self, _stmt: object) -> SimpleNamespace:
+            return SimpleNamespace(all=lambda: [row])
+
+    import uuid
+
+    text = await export_customer_policy_history_csv(_DB(), uuid.uuid4())  # type: ignore[arg-type]
+    data = list(csv.reader(io.StringIO(text)))[1]
+    assert data[5] == "1200.00"
+    assert data[6] == "'=cmd Smith"

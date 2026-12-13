@@ -41,6 +41,10 @@ _ALLOWED_TRANSITIONS: dict[QuoteStatus, set[QuoteStatus]] = {
 }
 
 
+def _money(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
 def to_read(quote: Quote) -> QuoteRead:
     factors = None
     if quote.rating_factors is not None:
@@ -136,6 +140,7 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
     today = datetime.now(UTC).date()
 
     quote = Quote(
+        id=uuid.uuid4(),
         customer_id=customer_id,
         policy_type=payload.policy_type,
         status=QuoteStatus.draft,
@@ -147,6 +152,19 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
     )
     _apply_rating(quote, payload.policy_type, rating_input)
     db.add(quote)
+    await audit_service.record(
+        db,
+        action="quote.created",
+        entity_type="quote",
+        entity_id=quote.id,
+        actor=actor,
+        new_value={
+            "customer_id": str(customer_id),
+            "policy_type": quote.policy_type.value,
+            "status": QuoteStatus.draft.value,
+            "quoted_premium": _money(quote.quoted_premium),
+        },
+    )
     await db.commit()
     await db.refresh(quote)
     return quote
@@ -208,7 +226,10 @@ async def list_quotes(
 
 
 async def update_quote(
-    db: AsyncSession, quote_id: uuid.UUID, payload: QuoteUpdate
+    db: AsyncSession,
+    quote_id: uuid.UUID,
+    payload: QuoteUpdate,
+    actor: User | None = None,
 ) -> Quote:
     quote = await get_quote(db, quote_id)
     if quote.status != QuoteStatus.draft:
@@ -218,6 +239,7 @@ async def update_quote(
             status_code=409,
         )
 
+    old_premium = quote.quoted_premium
     data = payload.model_dump(exclude_unset=True)
     if "effective_date" in data:
         quote.effective_date = data["effective_date"]
@@ -247,6 +269,18 @@ async def update_quote(
             quote.policy_details = payload.life_details.model_dump(mode="json")
         _apply_rating(quote, PolicyType.life, life_input)
 
+    await audit_service.record(
+        db,
+        action="quote.updated",
+        entity_type="quote",
+        entity_id=quote.id,
+        actor=actor,
+        old_value={"quoted_premium": _money(old_premium)},
+        new_value={
+            "fields": sorted(data),
+            "quoted_premium": _money(quote.quoted_premium),
+        },
+    )
     await db.commit()
     await db.refresh(quote)
     return quote
@@ -273,7 +307,9 @@ def _transition(quote: Quote, target: QuoteStatus) -> None:
     quote.status = target
 
 
-async def submit_quote(db: AsyncSession, quote_id: uuid.UUID) -> Quote:
+async def submit_quote(
+    db: AsyncSession, quote_id: uuid.UUID, actor: User | None = None
+) -> Quote:
     quote = await get_quote(db, quote_id)
     if quote.risk_tier == RiskTier.declined or quote.decline_reasons:
         raise AppError(
@@ -281,7 +317,17 @@ async def submit_quote(db: AsyncSession, quote_id: uuid.UUID) -> Quote:
             code="QUOTE_DECLINED",
             status_code=422,
         )
+    old_status = quote.status.value
     _transition(quote, QuoteStatus.pending_review)
+    await audit_service.record(
+        db,
+        action="quote.submitted",
+        entity_type="quote",
+        entity_id=quote.id,
+        actor=actor,
+        old_value={"status": old_status},
+        new_value={"status": QuoteStatus.pending_review.value},
+    )
     await db.commit()
     await db.refresh(quote)
     return quote
@@ -332,12 +378,22 @@ async def reject_quote(
     db: AsyncSession, quote_id: uuid.UUID, actor: User, reason: str | None
 ) -> Quote:
     quote = await get_quote(db, quote_id)
+    old_status = quote.status.value
     _transition(quote, QuoteStatus.rejected)
     quote.underwriter_id = actor.id
     if reason:
         note = quote.notes or ""
         quote.notes = f"{note}\n[Rejected] {reason}".strip()
         quote.decline_reasons = (quote.decline_reasons or []) + [reason]
+    await audit_service.record(
+        db,
+        action="quote.rejected",
+        entity_type="quote",
+        entity_id=quote.id,
+        actor=actor,
+        old_value={"status": old_status},
+        new_value={"status": QuoteStatus.rejected.value, "reason": reason},
+    )
     await db.commit()
     await db.refresh(quote)
     return quote

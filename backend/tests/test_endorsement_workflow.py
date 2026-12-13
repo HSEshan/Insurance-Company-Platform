@@ -374,15 +374,6 @@ async def test_generated_endorsement_number_fits_its_column() -> None:
     assert len("END-") + 30 + len("-999") <= limit
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "BUG (compliance): no audit rows for endorsement request/approve/reject. "
-        "specs.md §6.9 audits every write on endorsements, and approval changes the "
-        "policy's annual premium."
-    ),
-)
 async def test_endorsement_approval_is_audited() -> None:
     pol = make_policy()
     end = make_endorsement(pol, impact=Decimal("50"))
@@ -421,3 +412,42 @@ async def test_approved_increase_reaches_the_unpaid_installments() -> None:
         db, pol.id, end.id, make_user(UserRole.agent)
     )
     assert sum(s.amount_due for s in schedules) > Decimal("1000.00")
+
+
+async def test_request_and_rejection_are_audited_with_the_premium_change() -> None:
+    pol = make_policy()
+    agent = make_user(UserRole.agent)
+    manager = make_user(UserRole.manager)
+    db = MemoryDB(pol)
+    end = await endorsement_service.create_endorsement(db, pol.id, agent, request("75.50"))
+    await endorsement_service.reject_endorsement(db, pol.id, end.id, manager, "Not covered")
+    rows = db.added_of(AuditLog)
+    assert [a.action for a in rows] == ["endorsement.requested", "endorsement.rejected"]
+    assert all(a.entity_id == end.id for a in rows)
+    assert rows[0].actor_id == agent.id
+    assert rows[0].new_value["premium_impact"] == "75.50"
+    assert rows[1].actor_id == manager.id
+    assert rows[1].new_value == {"status": "rejected", "reason": "Not covered"}
+
+
+async def test_approval_audit_records_old_and_new_premium() -> None:
+    pol = make_policy()
+    end = make_endorsement(pol, impact=Decimal("50"))
+    db = MemoryDB(pol, end)
+    await endorsement_service.approve_endorsement(
+        db, pol.id, end.id, make_user(UserRole.agent)
+    )
+    (row,) = db.added_of(AuditLog)
+    assert row.old_value == {"status": "pending", "annual_premium": "1200.00"}
+    assert row.new_value["annual_premium"] == "1250.00"
+
+
+async def test_refused_approval_writes_no_audit_row() -> None:
+    pol = make_policy()
+    end = make_endorsement(pol, impact=Decimal("900"))
+    db = MemoryDB(pol, end)
+    with pytest.raises(ForbiddenError):
+        await endorsement_service.approve_endorsement(
+            db, pol.id, end.id, make_user(UserRole.agent)
+        )
+    assert db.added_of(AuditLog) == []

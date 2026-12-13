@@ -701,14 +701,6 @@ async def test_draft_cannot_be_rejected_directly() -> None:
 # --------------------------------------------------------------------------- #
 # Bugs (strict xfail)                                                          #
 # --------------------------------------------------------------------------- #
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "BUG: reject_quote writes no audit row. specs.md §6.9 audits every write on "
-        "quotes, and approve_quote already records quote.approved."
-    ),
-)
 async def test_quote_rejection_is_audited() -> None:
     quote = make_quote()
     db = MemoryDB(quote)
@@ -754,3 +746,28 @@ async def test_quote_approval_also_notifies_the_quoting_agent(notices: Notices) 
 
     agent_notes = [n for n in db.added_of(Notification) if n.user_id == quote.agent_id]
     assert agent_notes, "no notification for the quoting agent"
+
+
+async def test_quote_create_update_and_submit_are_audited() -> None:
+    user = make_user(UserRole.customer)
+    cust = make_customer(user)
+    agent = make_user(UserRole.agent)
+    db = MemoryDB(cust)
+    quote = await quote_service.create_quote(db, user, auto_payload())
+    await quote_service.update_quote(db, quote.id, QuoteUpdate(notes="x"), agent)
+    await quote_service.submit_quote(db, quote.id, agent)
+    rows = db.added_of(AuditLog)
+    assert [a.action for a in rows] == ["quote.created", "quote.updated", "quote.submitted"]
+    assert all(a.entity_id == quote.id for a in rows)
+    assert rows[0].actor_id == user.id and rows[0].new_value["status"] == "draft"
+    assert rows[1].new_value["fields"] == ["notes"]
+    assert rows[2].old_value == {"status": "draft"}
+    assert rows[2].new_value == {"status": "pending_review"}
+
+
+async def test_refused_rejection_writes_no_audit_row() -> None:
+    quote = make_quote(status=QuoteStatus.bound)
+    db = MemoryDB(quote)
+    with pytest.raises(AppError):
+        await quote_service.reject_quote(db, quote.id, make_user(UserRole.manager), "risk")
+    assert db.added_of(AuditLog) == []

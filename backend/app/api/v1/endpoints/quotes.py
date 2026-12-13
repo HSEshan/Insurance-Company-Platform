@@ -175,7 +175,7 @@ async def update_quote(
 ) -> dict:
     quote = await quote_service.get_quote(db, quote_id)
     await quote_service.assert_quote_access(db, quote, current_user)
-    updated = await quote_service.update_quote(db, quote_id, payload)
+    updated = await quote_service.update_quote(db, quote_id, payload, current_user)
     return ok(quote_service.to_read(updated))
 
 
@@ -192,7 +192,7 @@ async def submit_quote(
 ) -> dict:
     quote = await quote_service.get_quote(db, quote_id)
     await quote_service.assert_quote_access(db, quote, current_user)
-    updated = await quote_service.submit_quote(db, quote_id)
+    updated = await quote_service.submit_quote(db, quote_id, current_user)
     return ok(quote_service.to_read(updated))
 
 

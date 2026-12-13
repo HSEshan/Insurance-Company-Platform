@@ -506,3 +506,19 @@ async def test_bind_auto_quote_without_a_vin_fails_before_commit() -> None:
         await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
     assert db.commits == 0
     assert quote.status == QuoteStatus.approved
+
+
+async def test_quote_for_a_since_declined_customer_cannot_be_bound() -> None:
+    """specs.md §6.3: declined is a hard decline, even after the quote was approved."""
+    from app.models.enums import RiskTier
+    from tests.test_quote_workflow import make_customer
+
+    cust = make_customer(risk_tier=RiskTier.declined)
+    quote = make_quote()
+    quote.customer_id = cust.id
+    db = MemoryDB(cust, quote)
+    with pytest.raises(AppError) as exc:
+        await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
+    assert exc.value.code == "CUSTOMER_DECLINED" and exc.value.status_code == 422
+    assert quote.status == QuoteStatus.approved
+    assert db.rows(Policy) == []

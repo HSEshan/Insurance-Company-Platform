@@ -21,6 +21,7 @@ from app.models.enums import (
     PolicyType,
     PremiumScheduleStatus,
     QuoteStatus,
+    RiskTier,
     UserRole,
 )
 from app.models.policy import (
@@ -139,6 +140,15 @@ async def bind_quote(
         raise AppError("Quote is missing premium or effective date.", code="QUOTE_INCOMPLETE")
     if not quote.policy_details:
         raise AppError("Quote is missing policy details.", code="QUOTE_INCOMPLETE")
+    # specs §6.3: a declined customer is a hard decline, also when the tier was
+    # set after the quote was approved. (The FK guarantees the customer exists.)
+    customer = await db.scalar(select(Customer).where(Customer.id == quote.customer_id))
+    if isinstance(customer, Customer) and customer.risk_tier == RiskTier.declined:
+        raise AppError(
+            "Customer is marked declined; the quote cannot be bound.",
+            code="CUSTOMER_DECLINED",
+            status_code=422,
+        )
 
     policy_number = await next_policy_number(db, quote.policy_type)
     effective = quote.effective_date

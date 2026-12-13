@@ -708,15 +708,6 @@ async def test_quote_rejection_is_audited() -> None:
     assert [a.action for a in db.added_of(AuditLog)] == ["quote.rejected"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "BUG: approve_quote does not re-check the customer's risk tier. specs.md §6.3 "
-        "makes 'customer risk_tier = declined' a hard decline, but a customer marked "
-        "declined after quoting can still have the quote approved (and bound)."
-    ),
-)
 async def test_quote_for_a_since_declined_customer_cannot_be_approved() -> None:
     cust = make_customer(risk_tier=RiskTier.declined)
     quote = make_quote(customer_id=cust.id)
@@ -770,4 +761,15 @@ async def test_refused_rejection_writes_no_audit_row() -> None:
     db = MemoryDB(quote)
     with pytest.raises(AppError):
         await quote_service.reject_quote(db, quote.id, make_user(UserRole.manager), "risk")
+    assert db.added_of(AuditLog) == []
+
+
+async def test_since_declined_customer_gets_422_and_no_audit_row() -> None:
+    cust = make_customer(risk_tier=RiskTier.declined)
+    quote = make_quote(customer_id=cust.id)
+    db = MemoryDB(cust, quote)
+    with pytest.raises(AppError) as exc:
+        await quote_service.approve_quote(db, quote.id, make_user(UserRole.manager))
+    assert exc.value.code == "CUSTOMER_DECLINED" and exc.value.status_code == 422
+    assert quote.status == QuoteStatus.pending_review
     assert db.added_of(AuditLog) == []

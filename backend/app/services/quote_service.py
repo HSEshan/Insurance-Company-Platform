@@ -344,6 +344,15 @@ async def approve_quote(db: AsyncSession, quote_id: uuid.UUID, actor: User) -> Q
             f"Quotes with annual premium over ${LARGE_PREMIUM_THRESHOLD} "
             "require manager approval."
         )
+    # specs §6.3: a declined customer is a hard decline, also when the tier was
+    # set after the quote was created. (The FK guarantees the customer exists.)
+    customer = await db.scalar(select(Customer).where(Customer.id == quote.customer_id))
+    if customer is not None and customer.risk_tier == RiskTier.declined:
+        raise AppError(
+            "Customer is marked declined; the quote cannot be approved.",
+            code="CUSTOMER_DECLINED",
+            status_code=422,
+        )
     old_status = quote.status.value
     _transition(quote, QuoteStatus.approved)
     quote.underwriter_id = actor.id

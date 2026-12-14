@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models.enums import RiskTier
 from app.schemas.password import NewPassword
@@ -22,7 +22,7 @@ class CustomerAddress(BaseModel):
 
 class CustomerCreate(CustomerAddress):
     # Account fields for the underlying user record.
-    email: str
+    email: EmailStr
     password: NewPassword
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)

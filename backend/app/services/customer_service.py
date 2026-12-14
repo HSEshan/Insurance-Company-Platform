@@ -59,14 +59,15 @@ def to_read(customer: Customer) -> CustomerRead:
 async def create_customer(
     db: AsyncSession, payload: CustomerCreate, *, actor: User | None = None
 ) -> Customer:
-    existing = await db.scalar(select(User).where(User.email == payload.email))
+    email = str(payload.email)
+    existing = await db.scalar(select(User).where(User.email == email))
     if existing is not None:
         raise ConflictError(
             "An account with this email already exists.", code="EMAIL_TAKEN"
         )
 
     user = User(
-        email=payload.email,
+        email=email,
         hashed_password=hash_password(payload.password),
         first_name=payload.first_name,
         last_name=payload.last_name,
@@ -245,8 +246,20 @@ async def update_customer(
     return await get_customer(db, customer_id)
 
 
-async def deactivate_customer(db: AsyncSession, customer_id: uuid.UUID) -> None:
+async def deactivate_customer(
+    db: AsyncSession, customer_id: uuid.UUID, *, actor: User | None = None
+) -> None:
     customer = await get_customer(db, customer_id)
     if customer.user is not None:
+        was_active = customer.user.is_active
         customer.user.is_active = False
+        await audit_service.record(
+            db,
+            action="customer.deactivated",
+            entity_type="customer",
+            entity_id=customer.id,
+            actor=actor,
+            old_value={"is_active": was_active},
+            new_value={"is_active": False},
+        )
     await db.commit()

@@ -164,14 +164,16 @@ def test_create_customer_schema_normalises_and_checks_the_ssn() -> None:
         new_customer(ssn="12-345")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CustomerCreate.email is a plain str: staff can create a customer with an "
-    "address that isn't an email (registration and staff schemas use EmailStr).",
-)
 def test_staff_created_customer_email_must_be_an_email() -> None:
     with pytest.raises(ValidationError):
         new_customer(email="not-an-email")
+
+
+async def test_create_customer_stores_the_email_as_a_plain_string() -> None:
+    db = CustomerDB()
+    await customer_service.create_customer(db, new_customer())
+    user = db.rows(User)[0]
+    assert type(user.email) is str and user.email == "new.customer@example.com"
 
 
 # --------------------------------------------------------------------------- #
@@ -338,17 +340,16 @@ async def test_deactivate_unknown_customer_is_404() -> None:
     assert db.commits == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deactivate_customer writes no audit row; staff deactivation records "
-    "user.deactivated and customer create/update are audited.",
-)
 async def test_deactivating_a_customer_is_audited() -> None:
     user = make_user(UserRole.customer)
     customer = make_customer(user)
+    manager = make_user(UserRole.manager)
     db = MemoryDB(customer)
-    await customer_service.deactivate_customer(db, customer.id)
-    assert any(
-        entry.action in {"customer.deactivated", "user.deactivated"}
-        for entry in db.rows(AuditLog)
-    )
+    await customer_service.deactivate_customer(db, customer.id, actor=manager)
+    (entry,) = db.rows(AuditLog)
+    assert entry.action == "customer.deactivated"
+    assert entry.entity_type == "customer" and entry.entity_id == customer.id
+    assert entry.actor_id == manager.id
+    assert entry.old_value == {"is_active": True}
+    assert entry.new_value == {"is_active": False}
+    assert db.commits == 1

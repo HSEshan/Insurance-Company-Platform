@@ -188,10 +188,10 @@ async def update_customer(
 )
 async def deactivate_customer(
     customer_id: uuid.UUID,
-    _: User = Depends(require_roles(*MANAGER_AND_UP)),
+    current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    await customer_service.deactivate_customer(db, customer_id)
+    await customer_service.deactivate_customer(db, customer_id, actor=current_user)
     return ok({"message": "Customer deactivated."})
 
 

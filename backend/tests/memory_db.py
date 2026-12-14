@@ -5,13 +5,14 @@ lookup but cannot tell whether a ``WHERE`` clause or a bulk ``UPDATE`` hits the
 right rows. ``MemoryDB`` keeps real model instances per table and interprets the
 small subset of SQLAlchemy the services use: ``select(Model)``,
 ``select(func.count()).select_from(Model)``, ``select(Model.column)``, ``WHERE``
-built from ``==``, ``in_`` and ``is_`` joined by ``AND``, ``ORDER BY`` on plain
+built from ``==``, ``in_``, ``is_`` and ``like`` joined by ``AND``, ``ORDER BY`` on plain
 columns, ``OFFSET``/``LIMIT`` and ``update(Model).where(...).values(...)``.
 Anything else raises ``NotImplementedError`` so a test cannot pass by accident.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -48,6 +49,14 @@ def _literal(expr: Any) -> Any:
     raise NotImplementedError(f"Unsupported literal: {expr!r}")
 
 
+def _like(value: str, pattern: str) -> bool:
+    """SQL ``LIKE`` without an ESCAPE clause: ``%`` is any run, ``_`` one character."""
+    regex = "".join(
+        ".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pattern
+    )
+    return re.fullmatch(regex, value, flags=re.DOTALL) is not None
+
+
 def _matches(row: object, clause: Any) -> bool:
     if clause is None:
         return True
@@ -75,6 +84,8 @@ def _matches(row: object, clause: Any) -> bool:
             return bool(value > right)
         if op is operators.ge:
             return bool(value >= right)
+        if op is operators.like_op:
+            return value is not None and _like(str(value), str(right))
     raise NotImplementedError(f"Unsupported WHERE clause: {clause!r}")
 
 

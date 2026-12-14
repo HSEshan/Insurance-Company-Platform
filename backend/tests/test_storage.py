@@ -228,23 +228,17 @@ async def test_remove_objects_consumes_the_lazy_delete(fake: FakeMinio) -> None:
     assert fake.deleted == ["k1", "k2"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Bug: remove_objects discards the per-object DeleteError results MinIO "
-        "returns, so the storage sweep counts and logs failed deletes as removed."
-    ),
-)
-async def test_remove_objects_surfaces_per_object_failures(fake: FakeMinio) -> None:
+async def test_remove_objects_surfaces_per_object_failures(
+    fake: FakeMinio, caplog: pytest.LogCaptureFixture
+) -> None:
     fake.delete_errors = [
         DeleteError(code="AccessDenied", message="denied", name="k2", version_id=None)
     ]
-    try:
-        result: Any = await storage.remove_objects("temp-uploads", ["k1", "k2"])
-    except Exception:
-        return  # surfaced as an error: fine
-    # ...or reported back to the caller.
+    with caplog.at_level("WARNING", logger="app.core.storage"):
+        result = await storage.remove_objects("temp-uploads", ["k1", "k2"])
+    # Reported back to the caller, and logged with the key and the reason.
     assert result == ["k2"]
+    assert "temp-uploads/k2" in caplog.text and "AccessDenied" in caplog.text
 
 
 async def test_object_exists_and_size_when_present(fake: FakeMinio) -> None:

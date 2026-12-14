@@ -235,10 +235,11 @@ async def cleanup_storage(db: AsyncSession) -> CleanupResult:
             and _is_older_than(obj.last_modified, orphan_cutoff)
         ]
         if stale:
-            await storage.remove_objects(bucket.value, stale)
-            orphan_deleted += len(stale)
+            failed = await storage.remove_objects(bucket.value, stale)
+            removed = len(stale) - len(failed)
+            orphan_deleted += removed
             logger.info(
-                "Removed %d orphaned object(s) from %s", len(stale), bucket.value
+                "Removed %d orphaned object(s) from %s", removed, bucket.value
             )
 
     return CleanupResult(temp_deleted=temp_deleted, orphan_deleted=orphan_deleted)
@@ -250,9 +251,10 @@ async def _purge_aged_objects(bucket: str, cutoff: datetime) -> int:
         for obj in await storage.list_objects(bucket)
         if _is_older_than(obj.last_modified, cutoff)
     ]
-    if stale:
-        await storage.remove_objects(bucket, stale)
-    return len(stale)
+    if not stale:
+        return 0
+    failed = await storage.remove_objects(bucket, stale)
+    return len(stale) - len(failed)
 
 
 def _is_older_than(modified: datetime | None, cutoff: datetime) -> bool:

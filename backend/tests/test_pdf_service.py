@@ -516,14 +516,6 @@ async def test_rejection_reason_is_none_without_a_note_or_with_an_empty_one() ->
     assert await pdf_service._latest_rejection_reason(db, claim) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Bug: _latest_rejection_reason matches any note whose body starts with "
-        "'Claim rejected:', including internal (not customer-visible) notes, so an "
-        "adjuster's internal note can be printed on the customer's letter."
-    ),
-)
 async def test_internal_note_never_becomes_the_printed_rejection_reason() -> None:
     customer, user = _customer_with_user()
     policy = _policy(customer, PolicyType.auto)

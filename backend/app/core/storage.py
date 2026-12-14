@@ -13,6 +13,7 @@ removal — are pushed onto a worker thread so they never block the event loop.
 from __future__ import annotations
 
 import enum
+import logging
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -24,6 +25,8 @@ from minio import Minio
 from minio.deleteobjects import DeleteObject
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -188,16 +191,32 @@ async def remove_object(bucket: str, key: str) -> None:
     await to_thread.run_sync(get_client().remove_object, bucket, key)
 
 
-async def remove_objects(bucket: str, keys: list[str]) -> None:
-    def _remove() -> None:
+async def remove_objects(bucket: str, keys: list[str]) -> list[str]:
+    """Delete ``keys`` from ``bucket``; return the keys MinIO failed to delete.
+
+    Per-object failures are logged, not raised, so one bad key doesn't stop a
+    batch; callers should not count the returned keys as removed.
+    """
+
+    def _remove() -> list[str]:
         errors = get_client().remove_objects(
             bucket, [DeleteObject(k) for k in keys]
         )
         # remove_objects returns a lazy generator; consume it so deletes happen.
-        for _ in errors:
-            pass
+        failed: list[str] = []
+        for error in errors:
+            # A nameless error is still a failure; keep the count right.
+            failed.append(error.name or "<unknown>")
+            logger.warning(
+                "Could not delete %s/%s: %s %s",
+                bucket,
+                error.name,
+                error.code,
+                error.message,
+            )
+        return failed
 
-    await to_thread.run_sync(_remove)
+    return await to_thread.run_sync(_remove)
 
 
 async def object_exists(bucket: str, key: str) -> bool:

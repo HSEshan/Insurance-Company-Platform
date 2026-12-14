@@ -352,12 +352,15 @@ class FakeStore:
     def __init__(self, objects: dict[str, list[StoredObject]]) -> None:
         self.objects = objects
         self.removed: dict[str, list[str]] = {}
+        self.fail: set[str] = set()
 
     async def list_objects(self, bucket: str, *, prefix: str = "") -> list[StoredObject]:
         return list(self.objects.get(bucket, []))
 
-    async def remove_objects(self, bucket: str, keys: list[str]) -> None:
-        self.removed.setdefault(bucket, []).extend(keys)
+    async def remove_objects(self, bucket: str, keys: list[str]) -> list[str]:
+        failed = [k for k in keys if k in self.fail]
+        self.removed.setdefault(bucket, []).extend(k for k in keys if k not in failed)
+        return failed
 
 
 def obj(key: str, age: timedelta | None) -> StoredObject:
@@ -403,6 +406,29 @@ async def test_cleanup_purges_old_temp_uploads_and_aged_orphans(
         Bucket.policy_documents.value: ["p/orphan-old"],
         Bucket.customer_documents.value: ["p/known"],
     }
+
+
+async def test_cleanup_does_not_count_objects_that_failed_to_delete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grace = timedelta(minutes=settings.ORPHAN_OBJECT_GRACE_MINUTES)
+    store = FakeStore(
+        {
+            Bucket.temp_uploads.value: [
+                obj("t/old-1", timedelta(hours=25)),
+                obj("t/old-2", timedelta(hours=26)),
+            ],
+            Bucket.policy_documents.value: [
+                obj("p/orphan-1", grace + timedelta(minutes=5)),
+                obj("p/orphan-2", grace + timedelta(minutes=6)),
+            ],
+        }
+    )
+    store.fail = {"t/old-2", "p/orphan-1"}
+    monkeypatch.setattr(storage, "list_objects", store.list_objects)
+    monkeypatch.setattr(storage, "remove_objects", store.remove_objects)
+    result = await scheduler_service.cleanup_storage(_DocDB([]))  # type: ignore[arg-type]
+    assert result == scheduler_service.CleanupResult(temp_deleted=1, orphan_deleted=1)
 
 
 async def test_cleanup_with_nothing_stale_removes_nothing(

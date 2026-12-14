@@ -238,13 +238,21 @@ async def build_decision_letter_data(
 
 
 async def _latest_rejection_reason(db: AsyncSession, claim: Claim) -> str | None:
-    """Recover the reason text the adjuster supplied when rejecting."""
+    """Recover the reason text the adjuster supplied when rejecting.
+
+    Only the customer-facing note ``reject_claim`` writes counts: an internal
+    note that happens to start with the same prefix must never be printed on
+    the customer's letter.
+    """
     from app.models.claim import ClaimNote
+    from app.models.enums import ClaimNoteType
 
     note = await db.scalar(
         select(ClaimNote)
         .where(
             ClaimNote.claim_id == claim.id,
+            ClaimNote.note_type == ClaimNoteType.customer_facing,
+            ClaimNote.is_visible_to_customer.is_(True),
             ClaimNote.body.like("Claim rejected:%"),
         )
         .order_by(ClaimNote.created_at.desc())

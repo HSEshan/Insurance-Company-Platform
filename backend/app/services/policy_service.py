@@ -98,6 +98,11 @@ def generate_premium_schedule_rows(
         _CENTS, rounding=ROUND_HALF_UP
     )
 
+    if amounts[-1] < 0:
+        cents = int(annual_premium / _CENTS)
+        base, extra = divmod(cents, installments)
+        amounts = [_CENTS * (base + (i < extra)) for i in range(installments)]
+
     rows: list[tuple[date, Decimal]] = []
     for i, amount in enumerate(amounts):
         due = _add_months(effective_date, months * i)
@@ -301,11 +306,16 @@ async def _create_premium_schedules(db: AsyncSession, policy: Policy) -> None:
     )
     today = date.today()
     for due_date, amount in rows:
-        status = (
-            PremiumScheduleStatus.due
-            if due_date <= today
-            else PremiumScheduleStatus.upcoming
+        status = billing.resolve_schedule_status(
+            amount_due=amount,
+            amount_paid=billing.ZERO,
+            due_date=due_date,
+            today=today,
+            current=PremiumScheduleStatus.upcoming,
         )
+        # The sweep sends the notice on transition to overdue.
+        if status == PremiumScheduleStatus.overdue:
+            status = PremiumScheduleStatus.due
         db.add(
             PremiumSchedule(
                 policy_id=policy.id,
@@ -629,7 +639,11 @@ def _schedule_read(
 ) -> PremiumScheduleRead:
     read = PremiumScheduleRead.model_validate(schedule)
     read.amount_paid = amount_paid
-    read.balance = billing.outstanding_balance(schedule.amount_due, amount_paid)
+    read.balance = (
+        billing.ZERO
+        if schedule.status == PremiumScheduleStatus.waived
+        else billing.outstanding_balance(schedule.amount_due, amount_paid)
+    )
     return read
 
 

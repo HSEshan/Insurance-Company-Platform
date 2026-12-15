@@ -13,7 +13,7 @@ const due = {
 };
 const schedules = [
   { ...due, id: "paid", status: "paid", balance: "0", amount_paid: "100" },
-  { ...due, id: "waived", status: "waived" },
+  { ...due, id: "waived", status: "waived", due_date: "2025-12-01" },
   due,
 ];
 const history = API + "/policies/test/payments";
@@ -102,4 +102,12 @@ describe("BillingCard", () => {
     expect(bodies).toEqual([{ reason: "Duplicate" }]);
     expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
   });
+});
+
+it("counts waived collections but excludes waived balances and dates", async () => {
+  billing("agent");
+  await screen.findByText("TEST-PAYMENT");
+  expect(screen.getByText("Collected").nextElementSibling).toHaveTextContent("$150.00");
+  expect(screen.getByText("Outstanding").nextElementSibling).toHaveTextContent("$75.00");
+  expect(screen.getByText("Next due 2026-01-01")).toBeVisible();
 });

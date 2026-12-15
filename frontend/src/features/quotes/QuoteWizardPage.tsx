@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, getErrorMessage } from "../../lib/api";
+import { api, getErrorMessage, listAll } from "../../lib/api";
 import {
   Alert,
   Button,
@@ -14,7 +14,6 @@ import { useAuthStore } from "../../stores/authStore";
 import type {
   CustomerListItem,
   Envelope,
-  Meta,
   PolicyType,
   Quote,
 } from "../../types";
@@ -174,12 +173,7 @@ export function QuoteWizardPage() {
     queryKey: ["customers", { forWizard: true }],
     enabled: isStaff,
     placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const res = await api.get<Envelope<CustomerListItem[]>>("/customers", {
-        params: { page: 1, per_page: 100 },
-      });
-      return { items: res.data.data ?? [], meta: res.data.meta ?? (null as Meta | null) };
-    },
+    queryFn: () => listAll<CustomerListItem>("/customers"),
   });
 
   const stepLabel = useMemo(
@@ -288,7 +282,7 @@ export function QuoteWizardPage() {
                   onChange={(e) => setCustomerId(e.target.value)}
                 >
                   <option value="">Select customer…</option>
-                  {customers?.items.map((c) => (
+                  {customers?.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.first_name} {c.last_name} ({c.email})
                     </option>

@@ -21,6 +21,7 @@ from app.models.policy import Endorsement
 from app.services import (
     claim_service,
     endorsement_service,
+    notification_service,
     payment_service,
     policy_service,
     quote_service,
@@ -166,3 +167,10 @@ async def test_plain_reads_do_not_lock() -> None:
         with pytest.raises(NotFoundError):
             await read(db, ID)
         assert locked_table(db.statements[0]) is None
+
+
+async def test_email_delivery_locks_and_refreshes_before_skipping_sent_notification() -> None:
+    db = RecordingSession(MagicMock(sent_via_email=True))
+    assert await notification_service.deliver_email(db, ID) is True
+    [statement] = db.statements
+    assert locked_table(statement) == "notifications"

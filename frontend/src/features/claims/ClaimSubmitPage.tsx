@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getErrorMessage } from "../../lib/api";
+import { api, getErrorMessage, listAll } from "../../lib/api";
 import {
   Alert,
   Button,
@@ -42,12 +42,7 @@ export function ClaimSubmitPage() {
 
   const { data: policies } = useQuery({
     queryKey: ["policies", { forClaim: true, status: "active" }],
-    queryFn: async () => {
-      const res = await api.get<Envelope<PolicyListItem[]>>("/policies", {
-        params: { page: 1, per_page: 100, status: "active" },
-      });
-      return res.data.data ?? [];
-    },
+    queryFn: () => listAll<PolicyListItem>("/policies", { status: "active" }),
   });
 
   const selected = policies?.find((p) => p.id === policyId);

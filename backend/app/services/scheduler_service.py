@@ -69,7 +69,7 @@ async def check_overdue_premiums(
             await db.scalars(
                 select(PremiumSchedule)
                 .where(
-                    PremiumSchedule.due_date < today,
+                    PremiumSchedule.due_date <= today,
                     PremiumSchedule.status.in_(
                         [
                             PremiumScheduleStatus.upcoming,

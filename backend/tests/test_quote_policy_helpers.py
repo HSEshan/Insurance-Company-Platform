@@ -157,3 +157,12 @@ def test_quote_read_accepts_legacy_rating_factors() -> None:
     assert read.rating_factors is not None
     assert read.rating_factors[0].name == "base"
     assert read.rating_factors[0].multiplier == 1.0
+
+
+def test_tiny_monthly_premium_distributes_cents_without_negative_installments() -> None:
+    rows = generate_premium_schedule_rows(
+        annual_premium=Decimal("0.06"),
+        payment_frequency=PaymentFrequency.monthly,
+        effective_date=date(2026, 1, 31),
+    )
+    assert [amount for _, amount in rows] == [Decimal("0.01")] * 6 + [Decimal("0.00")] * 6

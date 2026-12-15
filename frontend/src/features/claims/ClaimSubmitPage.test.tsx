@@ -1,5 +1,5 @@
 import { fireEvent, screen } from "@testing-library/react";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { button, failure, field, ok, page } from "../../test/page";
 import { API, server } from "../../test/server";
@@ -79,3 +79,22 @@ describe("ClaimSubmitPage", () => {
   });
 });
 
+
+it("selects an active policy beyond the first hundred", async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    policy_type: "auto", policy_number: `TEST-${i + 1}`, id: String(i + 1),
+  }));
+  server.use(http.get(API + "/policies", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    if (params.get("status") !== "active") return ok([]);
+    const current = Number(params.get("page"));
+    return HttpResponse.json({
+      success: true, data: rows.slice((current - 1) * 100, current * 100),
+      meta: { page: current, per_page: 100, total: rows.length },
+    });
+  }));
+  const user = page(<ClaimSubmitPage />, "customer");
+  await screen.findByRole("option", { name: /TEST-101/ });
+  await user.selectOptions(field("Policy"), "101");
+  expect(field("Policy")).toHaveValue("101");
+});

@@ -128,8 +128,9 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
 
   const totalBilled = sum(schedules.map((s) => s.amount_due));
   const totalPaid = sum(schedules.map((s) => s.amount_paid));
-  const outstanding = sum(schedules.map((s) => s.balance));
-  const nextDue = schedules.find((s) => Number(s.balance) > 0);
+  const collectible = schedules.filter((s) => s.status !== "waived");
+  const outstanding = sum(collectible.map((s) => s.balance));
+  const nextDue = collectible.find((s) => Number(s.balance) > 0);
 
   return (
     <>

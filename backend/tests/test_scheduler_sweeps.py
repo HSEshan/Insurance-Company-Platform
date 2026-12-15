@@ -27,7 +27,7 @@ from app.models.enums import (
 )
 from app.models.notification import Notification
 from app.models.policy import Policy
-from app.services import billing, notification_service, scheduler_service
+from app.services import billing, notification_service, policy_service, scheduler_service
 from tests.memory_db import MemoryDB
 
 TODAY = date(2026, 12, 9)
@@ -484,3 +484,40 @@ async def test_lapse_notifies_the_policys_agent() -> None:
     assert [n.user_id for n in notes(db, NotificationType.policy_lapsed)].count(
         pol.agent_id
     ) == 1
+
+
+def test_waived_installment_keeps_collections_without_collectible_balance() -> None:
+    row = make_installment(make_policy(make_customer()), TODAY, PremiumScheduleStatus.waived)
+    row.created_at = datetime.now(UTC)
+    read = policy_service._schedule_read(row, Decimal("25.00"))
+    assert read.amount_paid == 25
+    assert read.balance == 0
+
+
+async def test_upcoming_becomes_due_then_overdue_with_one_notice() -> None:
+    customer = make_customer()
+    policy = make_policy(customer)
+    row = make_installment(policy, TODAY, PremiumScheduleStatus.upcoming)
+    db = MemoryDB(customer, policy, row)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert row.status == PremiumScheduleStatus.due
+    assert result.notifications == 0
+    tomorrow = TODAY + timedelta(days=1)
+    for expected in (1, 0):
+        result = await scheduler_service.check_overdue_premiums(db, today=tomorrow)
+        assert row.status == PremiumScheduleStatus.overdue
+        assert result.notifications == expected
+
+
+async def test_backdated_schedule_preserves_first_notice_and_zero_rows_are_paid() -> None:
+    customer = make_customer()
+    policy = make_policy(customer)
+    policy.effective_date = date.today() - timedelta(days=1)
+    policy.annual_premium = Decimal("0.06")
+    db = MemoryDB(customer, policy)
+    await policy_service._create_premium_schedules(db, policy)
+    rows = db.added_of(PremiumSchedule)
+    assert rows[0].status == PremiumScheduleStatus.due
+    assert rows[-1].status == PremiumScheduleStatus.paid
+    result = await scheduler_service.check_overdue_premiums(db, today=date.today())
+    assert result.notifications == 1

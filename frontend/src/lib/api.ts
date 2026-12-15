@@ -103,3 +103,16 @@ export function getErrorMessage(error: unknown, fallback = "Something went wrong
   }
   return fallback;
 }
+
+export async function listAll<T>(path: string, filters: Record<string, string> = {}) {
+  const items: T[] = [];
+  for (let page = 1; ; page++) {
+    const { data } = await api.get<Envelope<T[]>>(path, {
+      params: { ...filters, page, per_page: 100 },
+    });
+    if (!data.data?.length) break;
+    items.push(...data.data);
+    if (!data.meta || items.length >= data.meta.total) break;
+  }
+  return items;
+}

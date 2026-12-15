@@ -190,7 +190,10 @@ async def mark_all_read(db: AsyncSession, actor: User) -> int:
 
 async def get_notification(db: AsyncSession, notification_id: uuid.UUID) -> Notification:
     notification = await db.scalar(
-        select(Notification).where(Notification.id == notification_id)
+        select(Notification)
+        .where(Notification.id == notification_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if notification is None:
         raise NotFoundError("Notification not found.", code="NOTIFICATION_NOT_FOUND")

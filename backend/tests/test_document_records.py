@@ -9,6 +9,7 @@ upload policy. Deletion of verified evidence is manager-only and audited.
 from __future__ import annotations
 
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -246,6 +247,19 @@ async def test_only_agents_and_managers_delete(store: FakeStore, role: UserRole)
     db = DeletingSession(doc, profile)
     with pytest.raises(ForbiddenError):
         await document_service.delete_document(db, doc.id, make_user(role))
+    assert db.deleted == [] and store.removed == []
+
+
+async def test_agent_outside_scope_cannot_learn_verification(
+    store: FakeStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc = make_document(customer_profile(), verified=True)
+    db = DeletingSession(doc)
+    denied = ForbiddenError("Outside scope")
+    monkeypatch.setattr(document_service, "assert_owner_access", AsyncMock(side_effect=denied))
+    with pytest.raises(ForbiddenError) as exc:
+        await document_service.delete_document(db, doc.id, make_user(UserRole.agent))
+    assert exc.value is denied
     assert db.deleted == [] and store.removed == []
 
 

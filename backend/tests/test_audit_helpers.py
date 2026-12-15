@@ -7,6 +7,16 @@ import uuid
 from app.services.audit_service import ANONYMOUS_ENTITY_ID, scrub_value
 
 
+def test_only_boolean_or_null_reset_flag_survives_scrubbing() -> None:
+    key = "must_reset_password"
+    for flag in (True, False, None):
+        assert scrub_value({key: flag})[key] is flag
+    for value in (0, 1, "true", {}, []):
+        assert scrub_value({key: value})[key] == "[REDACTED]"
+    for other in (key.upper(), f"old_{key}", "password"):
+        assert scrub_value({other: False})[other] == "[REDACTED]"
+
+
 def test_scrub_value_redacts_sensitive_keys() -> None:
     cleaned = scrub_value(
         {

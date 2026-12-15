@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -499,11 +500,33 @@ async def test_bind_life_policy_persists_beneficiaries() -> None:
     assert len(db.rows(PremiumSchedule)) == 4
 
 
-async def test_bind_auto_quote_without_a_vin_fails_before_commit() -> None:
-    quote = make_quote(details={"make": "Honda"})
+@pytest.mark.parametrize(
+    ("kind", "details", "missing"),
+    [
+        (PolicyType.auto, {"make": "Honda"}, "vin"),
+        (PolicyType.auto, {"vin": None}, "vin"),
+        (PolicyType.life, {"coverage_amount": ""}, "coverage_amount"),
+        (
+            PolicyType.life,
+            {"beneficiaries": [{"full_name": "Private"}, {"allocation_pct": None}]},
+            "coverage_amount, full_name, allocation_pct",
+        ),
+    ],
+)
+async def test_missing_detail_fields_stop_binding_before_writes(
+    kind: PolicyType, details: dict, missing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quote = make_quote(kind, details=details)
     db = MemoryDB(quote)
-    with pytest.raises((KeyError, AppError)):
+    number = AsyncMock(return_value="unused")
+    monkeypatch.setattr(policy_service, "next_policy_number", number)
+    with pytest.raises(AppError) as exc:
         await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
+    assert exc.value.code == "QUOTE_DETAILS_INCOMPLETE"
+    assert exc.value.status_code == 422
+    assert exc.value.message == f"Missing quote details: {missing}."
+    number.assert_not_called()
+    assert db.added == []
     assert db.commits == 0
     assert quote.status == QuoteStatus.approved
 

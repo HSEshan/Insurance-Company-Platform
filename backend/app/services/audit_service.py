@@ -31,6 +31,10 @@ from app.schemas.audit import AuditLogRead
 # NULL on the table, so we need a stable sentinel rather than inventing rows.
 ANONYMOUS_ENTITY_ID = uuid.UUID(int=0)
 
+# Keys that look sensitive but hold a plain yes/no worth auditing. Only a bool
+# or None is let through, so a real secret under the same name stays redacted.
+_AUDITABLE_FLAGS = frozenset({"must_reset_password"})
+
 # Word-boundary match so a key like ``tokens`` (a list of objects) is still
 # walked, while ``access_token`` / ``ssn_last4`` are redacted.
 _SENSITIVE_KEY_RE = re.compile(
@@ -48,7 +52,9 @@ def scrub_value(value: Any) -> Any:
     if isinstance(value, dict):
         cleaned: dict[str, Any] = {}
         for key, item in value.items():
-            if _is_sensitive_key(key):
+            if key in _AUDITABLE_FLAGS and (isinstance(item, bool) or item is None):
+                cleaned[key] = item
+            elif _is_sensitive_key(key):
                 cleaned[key] = "[REDACTED]"
             else:
                 cleaned[key] = scrub_value(item)

@@ -137,23 +137,21 @@ async def open_work(db: AsyncSession, user: User) -> OpenWorkSummary:
 
 
 async def _count_active_super_admins(db: AsyncSession) -> int:
-    return int(
-        await db.scalar(
-            select(func.count())
-            .select_from(User)
-            .where(
-                User.role == UserRole.super_admin,
-                User.is_active.is_(True),
-            )
-        )
-        or 0
+    # Serialize competing demotions and deactivations. Lock in a consistent
+    # order so concurrent checks cannot deadlock while acquiring these rows.
+    ids = await db.scalars(
+        select(User.id)
+        .where(User.role == UserRole.super_admin, User.is_active.is_(True))
+        .order_by(User.id)
+        .with_for_update()
     )
+    return len(ids.all())
 
 
 async def _assert_not_last_super_admin(
     db: AsyncSession, user: User, *, demoting: bool, deactivating: bool
 ) -> None:
-    if user.role != UserRole.super_admin:
+    if not user.is_active or user.role != UserRole.super_admin:
         return
     if not demoting and not deactivating:
         return

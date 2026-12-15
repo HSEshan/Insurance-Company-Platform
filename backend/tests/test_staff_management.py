@@ -14,6 +14,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -380,14 +381,20 @@ async def test_last_active_super_admin_cannot_be_demoted() -> None:
     assert db.commits == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="BUG: _assert_not_last_super_admin (staff_service.py:153-165) counts active "
-    "admins but does not check whether the *target* is one of them, so demoting an "
-    "already-deactivated Super Admin is refused as 'last active Super Admin' whenever "
-    "only the acting admin is active, although it cannot reduce the active count.",
-)
+async def test_count_locks_active_admin_ids_in_order() -> None:
+    db = MemoryDB(
+        person(UserRole.super_admin),
+        person(UserRole.super_admin, active=False),
+        person(UserRole.agent),
+    )
+    db.scalars = AsyncMock(wraps=db.scalars)
+    assert await staff_service._count_active_super_admins(db) == 1
+    db.scalars.assert_awaited_once()
+    stmt = db.scalars.await_args.args[0]
+    assert list(stmt.selected_columns) == [User.__table__.c.id]
+    assert str(stmt).endswith(f"ORDER BY {User.__tablename__}.id FOR UPDATE")
+
+
 async def test_demoting_an_inactive_admin_is_not_blocked_by_the_last_admin_rail() -> None:
     admin = person(UserRole.super_admin)
     former = person(UserRole.super_admin, active=False)
@@ -769,7 +776,7 @@ async def test_reset_replaces_the_password_and_kills_old_sessions(outbox: Outbox
     assert agent.must_reset_password is True
     (entry,) = audits(db)
     assert entry.action == "user.password_reset"
-    assert set(entry.new_value) == {"must_reset_password"}  # value scrubbed
+    assert set(entry.new_value) == {"must_reset_password"}
     (mail,) = outbox.sent
     assert mail["to"] == agent.email and result.temporary_password in mail["body"]
 

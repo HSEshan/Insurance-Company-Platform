@@ -117,6 +117,26 @@ def _expiration_date(effective: date) -> date:
     return _add_months(effective, 12) - timedelta(days=1)
 
 
+def _validate_quote_details(quote: Quote) -> None:
+    details = quote.policy_details or {}
+    missing = []
+    if quote.policy_type == PolicyType.auto and details.get("vin") in (None, ""):
+        missing.append("vin")
+    elif quote.policy_type == PolicyType.life:
+        if details.get("coverage_amount") in (None, ""):
+            missing.append("coverage_amount")
+        beneficiaries = details.get("beneficiaries") or []
+        for field in ("full_name", "allocation_pct"):
+            if any(ben.get(field) in (None, "") for ben in beneficiaries):
+                missing.append(field)
+    if missing:
+        raise AppError(
+            f"Missing quote details: {', '.join(missing)}.",
+            code="QUOTE_DETAILS_INCOMPLETE",
+            status_code=422,
+        )
+
+
 async def bind_quote(
     db: AsyncSession,
     quote_id: uuid.UUID,
@@ -150,6 +170,7 @@ async def bind_quote(
             status_code=422,
         )
 
+    _validate_quote_details(quote)
     policy_number = await next_policy_number(db, quote.policy_type)
     effective = quote.effective_date
     policy = Policy(

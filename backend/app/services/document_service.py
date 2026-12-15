@@ -452,13 +452,13 @@ async def delete_document(
     document = await get_document(db, document_id)
     if actor.role not in _DELETERS:
         raise ForbiddenError("Only an agent or manager can delete documents.")
+    await assert_owner_access(db, document.owner_type, document.owner_id, actor)
     # A verified document is evidence someone has already signed off on; per
     # specs.md §6.6 removing it needs manager approval.
     if document.is_verified and actor.role not in _MANAGERS:
         raise ForbiddenError(
             "This document has been verified; only a manager can delete it."
         )
-    await assert_owner_access(db, document.owner_type, document.owner_id, actor)
 
     bucket, key = document.storage_bucket, document.storage_key
     await audit_service.record(

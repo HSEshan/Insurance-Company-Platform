@@ -140,6 +140,36 @@ export function QuoteWizardPage() {
   const [lifeRating, setLifeRating] = useState(defaultLife);
   const [lifeDetails, setLifeDetails] = useState(defaultLifeDetails);
 
+  // What the rate engine prices and what the policy records are sent as two
+  // blocks with many values in common. The rating block is the only place those
+  // are kept, so nobody can be quoted for one coverage and sold another.
+  const autoPolicy = {
+    ...autoDetails,
+    year: autoRating.vehicle_year,
+    vehicle_type: autoRating.vehicle_type,
+    annual_mileage: autoRating.annual_mileage,
+    coverage_type: autoRating.coverage_type,
+    collision_deductible: autoRating.collision_deductible,
+  };
+  const homePolicy = {
+    ...homeDetails,
+    state: homeRating.state,
+    dwelling_coverage: homeRating.dwelling_coverage,
+    year_built: homeRating.year_built,
+    roof_year: homeRating.roof_year,
+    construction_type: homeRating.construction_type,
+    deductible: homeRating.deductible,
+    flood_coverage: homeRating.has_flood_rider,
+  };
+  const lifePolicy = {
+    ...lifeDetails,
+    coverage_amount: lifeRating.coverage_amount,
+    policy_term_years: lifeRating.term_years,
+    life_type: lifeRating.life_type,
+    tobacco_user: lifeRating.tobacco_user,
+    health_class: lifeRating.health_class,
+  };
+
   const { data: customers } = useQuery({
     queryKey: ["customers", { forWizard: true }],
     enabled: isStaff,
@@ -163,6 +193,20 @@ export function QuoteWizardPage() {
     [step],
   );
 
+  function handleNext() {
+    if (step === 1) {
+      const problem =
+        isStaff && !customerId
+          ? "Select a customer for this quote."
+          : !effectiveDate
+            ? "Choose an effective date."
+            : null;
+      setError(problem);
+      if (problem) return;
+    }
+    setStep((s) => (s + 1) as Step);
+  }
+
   async function handleSubmit() {
     setError(null);
     if (isStaff && !customerId) {
@@ -182,16 +226,16 @@ export function QuoteWizardPage() {
           ...autoRating,
           collision_deductible: autoRating.collision_deductible,
         };
-        body.auto_details = { ...autoDetails };
+        body.auto_details = autoPolicy;
       } else if (policyType === "home") {
         body.home_rating = { ...homeRating };
         body.home_details = {
-          ...homeDetails,
+          ...homePolicy,
           property_address_line2: homeDetails.property_address_line2 || null,
         };
       } else {
         body.life_rating = { ...lifeRating };
-        body.life_details = { ...lifeDetails };
+        body.life_details = lifePolicy;
       }
 
       const res = await api.post<Envelope<Quote>>("/quotes", body);
@@ -470,16 +514,17 @@ export function QuoteWizardPage() {
               <Field key={key} label={label} htmlFor={`d_${key}`}>
                 <Input
                   id={`d_${key}`}
-                  value={String(autoDetails[key])}
-                  onChange={(e) =>
-                    setAutoDetails((s) => ({
-                      ...s,
-                      [key]:
-                        key === "year" || key === "annual_mileage"
-                          ? Number(e.target.value)
-                          : e.target.value,
-                    }))
-                  }
+                  value={String(autoPolicy[key])}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (key === "year") {
+                      setAutoRating((s) => ({ ...s, vehicle_year: Number(value) }));
+                    } else if (key === "annual_mileage") {
+                      setAutoRating((s) => ({ ...s, annual_mileage: Number(value) }));
+                    } else {
+                      setAutoDetails((s) => ({ ...s, [key]: value }));
+                    }
+                  }}
                 />
               </Field>
             ))}
@@ -501,10 +546,15 @@ export function QuoteWizardPage() {
               <Field key={key} label={label} htmlFor={`hd_${key}`}>
                 <Input
                   id={`hd_${key}`}
-                  value={String(homeDetails[key])}
-                  onChange={(e) =>
-                    setHomeDetails((s) => ({ ...s, [key]: e.target.value }))
-                  }
+                  value={String(homePolicy[key])}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (key === "state" || key === "dwelling_coverage" || key === "deductible") {
+                      setHomeRating((s) => ({ ...s, [key]: value }));
+                    } else {
+                      setHomeDetails((s) => ({ ...s, [key]: value }));
+                    }
+                  }}
                 />
               </Field>
             ))}
@@ -516,9 +566,9 @@ export function QuoteWizardPage() {
             <Field label="Coverage amount" htmlFor="ld_coverage">
               <Input
                 id="ld_coverage"
-                value={lifeDetails.coverage_amount}
+                value={lifePolicy.coverage_amount}
                 onChange={(e) =>
-                  setLifeDetails((s) => ({
+                  setLifeRating((s) => ({
                     ...s,
                     coverage_amount: e.target.value,
                   }))
@@ -580,7 +630,7 @@ export function QuoteWizardPage() {
             Back
           </Button>
           {step < 4 ? (
-            <Button onClick={() => setStep((s) => (s + 1) as Step)}>Next</Button>
+            <Button onClick={handleNext}>Next</Button>
           ) : (
             <Button loading={submitting} onClick={handleSubmit}>
               Create quote

@@ -1,0 +1,102 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { http } from "msw";
+import { describe, expect, it } from "vitest";
+import { failure, field, ok, page } from "../../test/page";
+import { API, server } from "../../test/server";
+
+import { DocumentsCard } from "./DocumentsCard";
+
+const docs = API + "/documents";
+const storage = "https://storage.test/object";
+const metadata = {
+  owner_type: "claim", owner_id: "test", document_type: "repair_estimate",
+  file_name: "estimate.txt", mime_type: "text/plain", file_size_bytes: 3,
+};
+const slot = { storage_bucket: "bucket", storage_key: "object" };
+
+async function openCard() {
+  const user = page(<DocumentsCard ownerType="claim" ownerId="test" />, "customer");
+  await screen.findByText("No documents attached yet.");
+  await user.selectOptions(field("Document type"), "repair_estimate");
+  return user;
+}
+
+async function upload(failAt?: string) {
+  const calls: string[] = [];
+  const bodies: unknown[] = [];
+  let saved = false;
+  server.use(
+    http.get(docs, () => ok(saved ? [{ ...metadata, id: "record", created_at: "2026-01-01" }] : [])),
+    http.post(docs + "/presign-upload", async ({ request }) => {
+      calls.push("presign");
+      bodies.push(await request.json());
+      return failAt === "presign" ? failure() : ok({ ...slot, upload_url: storage });
+    }),
+    http.put(storage, async ({ request }) => {
+      calls.push("upload");
+      bodies.push({
+        data: await request.text(), auth: request.headers.get("authorization"),
+        type: request.headers.get("content-type"),
+      });
+      return failAt === "upload" ? failure() : ok({});
+    }),
+    http.post(docs, async ({ request }) => {
+      calls.push("record");
+      bodies.push(await request.json());
+      saved = failAt !== "record";
+      return saved ? ok({ id: "record" }) : failure();
+    }),
+  );
+  const user = await openCard();
+  const file = new File(["abc"], metadata.file_name, { type: metadata.mime_type });
+  // Some jsdom versions omit Blob.arrayBuffer, needed by Web Crypto.
+  if (!file.arrayBuffer) file.arrayBuffer = async () => new TextEncoder().encode("abc").buffer;
+  await user.upload(field("File"), file);
+  return { calls, bodies };
+}
+
+describe("DocumentsCard", () => {
+  it("uploads bytes without credentials, records the storage location and refreshes the list", async () => {
+    const { calls, bodies } = await upload();
+    await screen.findByRole("cell", { name: metadata.file_name });
+    expect(calls).toEqual(["presign", "upload", "record"]);
+    expect(bodies).toEqual([
+      metadata,
+      { data: "abc", auth: null, type: metadata.mime_type },
+      { ...metadata, ...slot, checksum_sha256: crypto.subtle
+        ? "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        : undefined },
+    ]);
+    expect(field("File")).toHaveValue("");
+  });
+
+  it.each([
+    ["presign", ["presign"]],
+    ["upload", ["presign", "upload"]],
+    ["record", ["presign", "upload", "record"]],
+  ] as const)("stops on %s failure", async (step, expected) => {
+    const { calls } = await upload(step);
+    expect(await screen.findByText("Request refused")).toBeVisible();
+    expect(calls).toEqual(expected);
+    expect(field("File")).toBeEnabled();
+    expect(screen.getByText("No documents attached yet.")).toBeVisible();
+  });
+
+  it.each([
+    ["application/zip", 10, "Only images, PDFs, and text files can be uploaded."],
+    ["text/plain", 25 * 1024 * 1024 + 1, "File exceeds the 25 MB upload limit."],
+  ] as const)("rejects invalid %s uploads before presigning", async (type, size, message) => {
+    let attempted = false;
+    server.use(
+      http.get(docs, () => ok([])),
+      http.post(docs + "/presign-upload", () => { attempted = true; return failure(); }),
+    );
+    await openCard();
+    const file = new File([], "test", { type });
+    Object.defineProperty(file, "size", { value: size });
+    fireEvent.change(field("File"), { target: { files: [file] } });
+    expect(screen.getByText(message)).toBeVisible();
+    expect(attempted).toBe(false);
+  });
+});
+

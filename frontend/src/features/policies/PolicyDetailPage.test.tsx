@@ -1,0 +1,83 @@
+import { screen } from "@testing-library/react";
+import { http } from "msw";
+import { describe, expect, it } from "vitest";
+import { button, failure, field, ok, page } from "../../test/page";
+import { API, server } from "../../test/server";
+
+import type { UserRole } from "../../types";
+import { PolicyDetailPage } from "./PolicyDetailPage";
+
+const endpoint = API + "/policies/test";
+const policy = {
+  id: "test", policy_number: "TEST-POLICY", policy_type: "auto", payment_frequency: "monthly",
+  beneficiaries: [], premium_schedules: [], annual_premium: "500",
+};
+
+async function openPolicy(role: UserRole, status: string) {
+  server.use(
+    http.get(endpoint, () => ok({ ...policy, status })),
+    http.get(endpoint + "/endorsements", () => ok([])),
+    http.get(endpoint + "/payments", () => ok([])),
+    http.get(API + "/documents", () => ok([])),
+  );
+  const user = page(<PolicyDetailPage />, role, "/policies/:id", "/policies/test");
+  await screen.findByRole("heading", { name: policy.policy_number });
+  return user;
+}
+
+describe("PolicyDetailPage", () => {
+  it("requires a reason and refreshes the cancelled policy", async () => {
+    let body: unknown;
+    server.use(http.post(endpoint + "/cancel", async ({ request }) => {
+      body = await request.json();
+      server.use(http.get(endpoint, () => ok({
+        ...policy, status: "cancelled", cancellation_reason: "Test reason",
+      })));
+      return ok({});
+    }));
+    const user = await openPolicy("agent", "active");
+    await user.click(button(/Cancel policy/));
+    await user.type(field("Reason"), " ");
+    expect(button("Confirm cancel")).toBeDisabled();
+    await user.clear(field("Reason"));
+    await user.type(field("Reason"), "Test reason");
+    await user.click(button("Confirm cancel"));
+    expect(await screen.findByText("Test reason")).toBeVisible();
+    expect(body).toEqual({ reason: "Test reason" });
+    expect(screen.queryByRole("button", { name: "Confirm cancel" })).toBeNull();
+  });
+
+  it("lets an agent abandon cancellation of a lapsed policy without reinstating", async () => {
+    const user = await openPolicy("agent", "lapsed");
+    expect(screen.queryByRole("button", { name: /Reinstate/ })).toBeNull();
+    await user.click(button(/Cancel policy/));
+    await user.click(button("Never mind"));
+    expect(screen.queryByLabelText("Reason")).toBeNull();
+    expect(button(/Cancel policy/)).toBeEnabled();
+  });
+
+  it("restores active policy actions after reinstatement", async () => {
+    server.use(http.post(endpoint + "/reinstate", () => {
+      server.use(http.get(endpoint, () => ok({ ...policy, status: "active" })));
+      return ok({});
+    }));
+    const user = await openPolicy("manager", "lapsed");
+    expect(screen.queryByRole("button", { name: "Request endorsement" })).toBeNull();
+    await user.click(button("Reinstate to active"));
+    await screen.findByRole("button", { name: "Request endorsement" });
+    expect(screen.queryByRole("button", { name: /Reinstate/ })).toBeNull();
+  });
+
+  it("keeps reinstatement available after refusal", async () => {
+    server.use(http.post(endpoint + "/reinstate", () => failure("Balance overdue")));
+    const user = await openPolicy("super_admin", "lapsed");
+    await user.click(button("Reinstate to active"));
+    expect(await screen.findByText("Balance overdue")).toBeVisible();
+    expect(button("Reinstate to active")).toBeEnabled();
+  });
+
+  it("hides both lifecycle actions from customers on lapsed policies", async () => {
+    await openPolicy("customer", "lapsed");
+    expect(screen.queryByRole("button", { name: /Reinstate|Cancel policy/ })).toBeNull();
+  });
+});

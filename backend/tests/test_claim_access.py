@@ -18,6 +18,7 @@ import pytest
 from app.api.v1.endpoints import claims as claims_api
 from app.core.exceptions import ForbiddenError
 from app.models.claim import Claim
+from app.models.customer import Customer
 from app.models.document import Document
 from app.models.enums import (
     ClaimNoteType,
@@ -360,3 +361,42 @@ async def test_assigned_adjuster_can_verify_claim_document() -> None:
     await document_service.verify_document(FakeSession(document, claim), document.id, adjuster)
 
     assert document.is_verified is True
+
+
+async def _dispute(claim: Claim, customer: User, db: FakeSession) -> Any:
+    claim.status = ClaimStatus.rejected
+    return await claims_api.dispute_claim(
+        claim.id, ClaimDispute(reason="New photos"), customer, db
+    )
+
+
+@pytest.mark.parametrize("route", ["get", "dispute"])
+async def test_customer_is_not_shown_the_fraud_result(route: str) -> None:
+    user = make_user(UserRole.customer)
+    claim = make_claim()
+    claim.fraud_flag, claim.fraud_score = True, Decimal("0.850")
+    db = FakeSession(claim, Customer(id=claim.customer_id, user_id=user.id))
+
+    if route == "get":
+        result = await claims_api.get_claim(claim.id, user, db)
+    else:
+        result = await _dispute(claim, user, db)
+
+    assert result["data"].fraud_flag is None
+    assert result["data"].fraud_score is None
+    assert claim_service.to_list_item(claim, user).fraud_flag is None
+    # Only the response is blanked, never the stored claim.
+    assert claim.fraud_flag is True
+    assert claim.fraud_score == Decimal("0.850")
+
+
+@pytest.mark.parametrize("role", [r for r in UserRole if r != UserRole.customer])
+def test_staff_still_see_the_fraud_result(role: UserRole) -> None:
+    claim = make_claim()
+    claim.fraud_flag, claim.fraud_score = True, Decimal("0.850")
+    staff = make_user(role)
+
+    read = claim_service.to_read(claim, staff)
+
+    assert (read.fraud_flag, read.fraud_score) == (True, Decimal("0.850"))
+    assert claim_service.to_list_item(claim, staff).fraud_flag is True

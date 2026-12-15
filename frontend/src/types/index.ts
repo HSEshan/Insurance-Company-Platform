@@ -464,7 +464,8 @@ export interface ClaimListItem {
   incident_date: string;
   estimated_damage?: string | null;
   approved_amount?: string | null;
-  fraud_flag: boolean;
+  /** Staff only: null for customers. */
+  fraud_flag: boolean | null;
   adjuster_id?: string | null;
   created_at: string;
 }
@@ -483,7 +484,8 @@ export interface Claim {
   approved_amount?: string | null;
   final_payout?: string | null;
   status: ClaimStatus;
-  fraud_flag: boolean;
+  /** Staff only: null for customers. */
+  fraud_flag: boolean | null;
   fraud_score?: string | null;
   adjuster_id?: string | null;
   created_at: string;

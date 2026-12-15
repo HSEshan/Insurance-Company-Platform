@@ -266,7 +266,7 @@ async def list_customer_claims(
         customer_id=customer.id,
     )
     return ok(
-        [claim_service.to_list_item(c) for c in claims],
+        [claim_service.to_list_item(c, current_user) for c in claims],
         meta=Meta(page=page, per_page=per_page, total=total),
     )
 

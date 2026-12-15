@@ -362,7 +362,7 @@ async def test_submit_endpoint_enqueues_scoring_after_commit(monkeypatch) -> Non
 
     monkeypatch.setattr(claim_service, "submit_claim", _submit)
     monkeypatch.setattr(claim_service, "list_notes", _notes)
-    monkeypatch.setattr(claims_endpoint.claim_service, "to_read", lambda c, n=None: c)
+    monkeypatch.setattr(claims_endpoint.claim_service, "to_read", lambda c, viewer, n=None: c)
     monkeypatch.setattr(tasks, "enqueue", _enqueue)
 
     await claims_endpoint.submit_claim(payload=None, current_user=None, db=None)

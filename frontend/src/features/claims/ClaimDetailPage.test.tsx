@@ -71,6 +71,13 @@ describe("ClaimDetailPage", () => {
     expect(field(label)).toHaveValue(value);
   });
 
+  it("shows the fraud score to staff but not to customers", async () => {
+    await openClaim("assigned", "adjuster");
+    expect(screen.getByText("Fraud score")).toBeVisible();
+    act(() => useAuthStore.getState().setAuth({ ...account, role: "customer" }, "access", "refresh"));
+    expect(screen.queryByText("Fraud score")).toBeNull();
+  });
+
   it("assigns the selected adjuster and refreshes available actions", async () => {
     let body: unknown;
     const user = await openClaim("submitted", "manager");

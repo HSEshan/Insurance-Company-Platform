@@ -121,11 +121,22 @@ def score_claim_fraud(
     return score, score >= FRAUD_FLAG_THRESHOLD, signals
 
 
-def to_list_item(claim: Claim) -> ClaimListItem:
-    return ClaimListItem.model_validate(claim)
+def _sees_fraud_result(viewer: User) -> bool:
+    """Fraud scoring is for staff (specs §6.5), like the internal note behind it."""
+    return viewer.role != UserRole.customer
 
 
-def to_read(claim: Claim, notes: list[ClaimNote] | None = None) -> ClaimRead:
+def to_list_item(claim: Claim, viewer: User) -> ClaimListItem:
+    item = ClaimListItem.model_validate(claim)
+    if not _sees_fraud_result(viewer):
+        item.fraud_flag = None
+    return item
+
+
+def to_read(
+    claim: Claim, viewer: User, notes: list[ClaimNote] | None = None
+) -> ClaimRead:
+    show_fraud = _sees_fraud_result(viewer)
     return ClaimRead(
         id=claim.id,
         claim_number=claim.claim_number,
@@ -140,8 +151,8 @@ def to_read(claim: Claim, notes: list[ClaimNote] | None = None) -> ClaimRead:
         approved_amount=claim.approved_amount,
         final_payout=claim.final_payout,
         status=claim.status,
-        fraud_flag=claim.fraud_flag,
-        fraud_score=claim.fraud_score,
+        fraud_flag=claim.fraud_flag if show_fraud else None,
+        fraud_score=claim.fraud_score if show_fraud else None,
         adjuster_id=claim.adjuster_id,
         created_at=claim.created_at,
         updated_at=claim.updated_at,

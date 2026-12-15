@@ -93,7 +93,7 @@ async def list_claims(
         claim_type=claim_type,
     )
     return ok(
-        [claim_service.to_list_item(c) for c in claims],
+        [claim_service.to_list_item(c, current_user) for c in claims],
         meta=Meta(page=page, per_page=per_page, total=total),
     )
 
@@ -123,7 +123,7 @@ async def submit_claim(
         description=f"fraud scoring for {claim.claim_number}",
     )
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.get(
@@ -140,7 +140,7 @@ async def get_claim(
 ) -> dict:
     claim = await claim_service.get_claim_for(db, claim_id, current_user)
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.post(
@@ -153,11 +153,11 @@ async def get_claim(
 async def assign_claim(
     claim_id: uuid.UUID,
     payload: ClaimAssign,
-    _: User = Depends(require_roles(*MANAGER_AND_UP)),
+    current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     claim = await claim_service.assign_claim(db, claim_id, payload.adjuster_id)
-    return ok(claim_service.to_read(claim))
+    return ok(claim_service.to_read(claim, current_user))
 
 
 @router.post(
@@ -173,7 +173,7 @@ async def investigate_claim(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     claim = await claim_service.start_investigation(db, claim_id, current_user)
-    return ok(claim_service.to_read(claim))
+    return ok(claim_service.to_read(claim, current_user))
 
 
 @router.post(
@@ -194,7 +194,7 @@ async def request_info(
         db, claim_id, current_user, payload.reason
     )
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.post(
@@ -218,7 +218,7 @@ async def approve_claim(
         str(current_user.id),
         description=f"approval letter for {claim.claim_number}",
     )
-    return ok(claim_service.to_read(claim))
+    return ok(claim_service.to_read(claim, current_user))
 
 
 @router.post(
@@ -243,7 +243,7 @@ async def reject_claim(
         description=f"rejection letter for {claim.claim_number}",
     )
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.post(
@@ -263,7 +263,7 @@ async def dispute_claim(
         db, claim_id, current_user, payload.reason
     )
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.post(
@@ -289,7 +289,7 @@ async def resolve_dispute(
         description=f"dispute decision letter for {claim.claim_number}",
     )
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.post(
@@ -306,7 +306,7 @@ async def pay_claim(
 ) -> dict:
     claim = await claim_service.pay_claim(db, claim_id, current_user)
     notes = await claim_service.list_notes(db, claim, current_user)
-    return ok(claim_service.to_read(claim, notes))
+    return ok(claim_service.to_read(claim, current_user, notes))
 
 
 @router.post(
@@ -328,7 +328,7 @@ async def close_claim(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     claim = await claim_service.close_claim(db, claim_id, current_user)
-    return ok(claim_service.to_read(claim))
+    return ok(claim_service.to_read(claim, current_user))
 
 
 @router.get(

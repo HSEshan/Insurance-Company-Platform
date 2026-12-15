@@ -184,9 +184,11 @@ export function ClaimDetailPage() {
           <Row label="Estimate">{formatMoney(claim.estimated_damage)}</Row>
           <Row label="Approved">{formatMoney(claim.approved_amount)}</Row>
           <Row label="Payout">{formatMoney(claim.final_payout)}</Row>
-          <Row label="Fraud score">
-            {claim.fraud_score != null ? String(claim.fraud_score) : "—"}
-          </Row>
+          {!isCustomer && (
+            <Row label="Fraud score">
+              {claim.fraud_score != null ? String(claim.fraud_score) : "—"}
+            </Row>
+          )}
           <Row label="Policy">
             <Link
               to={`/policies/${claim.policy_id}`}

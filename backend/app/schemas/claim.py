@@ -77,7 +77,8 @@ class ClaimListItem(BaseModel):
     incident_date: date
     estimated_damage: Decimal | None = None
     approved_amount: Decimal | None = None
-    fraud_flag: bool
+    # Staff only: null for customers.
+    fraud_flag: bool | None = None
     adjuster_id: uuid.UUID | None = None
     created_at: datetime
 
@@ -98,7 +99,8 @@ class ClaimRead(BaseModel):
     approved_amount: Decimal | None = None
     final_payout: Decimal | None = None
     status: ClaimStatus
-    fraud_flag: bool
+    # Staff only: null for customers.
+    fraud_flag: bool | None = None
     fraud_score: Decimal | None = None
     adjuster_id: uuid.UUID | None = None
     created_at: datetime

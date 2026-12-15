@@ -170,8 +170,14 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
     return quote
 
 
-async def get_quote(db: AsyncSession, quote_id: uuid.UUID) -> Quote:
-    quote = await db.scalar(select(Quote).where(Quote.id == quote_id))
+async def get_quote(
+    db: AsyncSession, quote_id: uuid.UUID, *, for_update: bool = False
+) -> Quote:
+    stmt = select(Quote).where(Quote.id == quote_id)
+    if for_update:
+        # Held until the caller commits; refreshes a copy already in the session.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    quote = await db.scalar(stmt)
     if quote is None:
         raise NotFoundError("Quote not found.", code="QUOTE_NOT_FOUND")
     return quote
@@ -231,7 +237,7 @@ async def update_quote(
     payload: QuoteUpdate,
     actor: User | None = None,
 ) -> Quote:
-    quote = await get_quote(db, quote_id)
+    quote = await get_quote(db, quote_id, for_update=True)
     if quote.status != QuoteStatus.draft:
         raise AppError(
             "Only draft quotes can be updated.",
@@ -310,7 +316,7 @@ def _transition(quote: Quote, target: QuoteStatus) -> None:
 async def submit_quote(
     db: AsyncSession, quote_id: uuid.UUID, actor: User | None = None
 ) -> Quote:
-    quote = await get_quote(db, quote_id)
+    quote = await get_quote(db, quote_id, for_update=True)
     if quote.risk_tier == RiskTier.declined or quote.decline_reasons:
         raise AppError(
             "Declined quotes cannot be submitted for underwriting.",
@@ -334,7 +340,7 @@ async def submit_quote(
 
 
 async def approve_quote(db: AsyncSession, quote_id: uuid.UUID, actor: User) -> Quote:
-    quote = await get_quote(db, quote_id)
+    quote = await get_quote(db, quote_id, for_update=True)
     premium = quote.quoted_premium or Decimal("0")
     if premium > LARGE_PREMIUM_THRESHOLD and actor.role not in {
         UserRole.manager,
@@ -386,7 +392,7 @@ async def approve_quote(db: AsyncSession, quote_id: uuid.UUID, actor: User) -> Q
 async def reject_quote(
     db: AsyncSession, quote_id: uuid.UUID, actor: User, reason: str | None
 ) -> Quote:
-    quote = await get_quote(db, quote_id)
+    quote = await get_quote(db, quote_id, for_update=True)
     old_status = quote.status.value
     _transition(quote, QuoteStatus.rejected)
     quote.underwriter_id = actor.id

@@ -72,7 +72,8 @@ class HomeDetailsCreate(BaseModel):
 class BeneficiaryCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     relationship: BeneficiaryRelationship = BeneficiaryRelationship.other
-    allocation_pct: Decimal = Field(gt=0, le=100)
+    # Two places, like the column: more would be rounded after the sum-to-100 check.
+    allocation_pct: Decimal = Field(gt=0, le=100, decimal_places=2)
     ssn_last4: str | None = Field(default=None, min_length=4, max_length=4)
     date_of_birth: date | None = None
     is_contingent: bool = False

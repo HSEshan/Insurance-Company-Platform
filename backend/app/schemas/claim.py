@@ -25,7 +25,7 @@ class ClaimAssign(BaseModel):
 
 
 class ClaimApprove(BaseModel):
-    approved_amount: Decimal = Field(gt=0)
+    approved_amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
 
 
 class ClaimReject(BaseModel):
@@ -43,6 +43,8 @@ class ClaimResolveDispute(BaseModel):
     approved_amount: Decimal | None = Field(
         default=None,
         gt=0,
+        max_digits=12,
+        decimal_places=2,
         description="Required when overturning a rejection.",
     )
 

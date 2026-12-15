@@ -143,7 +143,13 @@ async def bind_quote(
     actor: User,
     payment_frequency: PaymentFrequency = PaymentFrequency.monthly,
 ) -> Policy:
-    quote = await db.scalar(select(Quote).where(Quote.id == quote_id))
+    # Locked before the status check, so one quote can't be bound twice.
+    quote = await db.scalar(
+        select(Quote)
+        .where(Quote.id == quote_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if quote is None:
         raise NotFoundError("Quote not found.", code="QUOTE_NOT_FOUND")
     if quote.status != QuoteStatus.approved:
@@ -310,8 +316,14 @@ async def _create_premium_schedules(db: AsyncSession, policy: Policy) -> None:
         )
 
 
-async def get_policy(db: AsyncSession, policy_id: uuid.UUID) -> Policy:
-    policy = await db.scalar(select(Policy).where(Policy.id == policy_id))
+async def get_policy(
+    db: AsyncSession, policy_id: uuid.UUID, *, for_update: bool = False
+) -> Policy:
+    stmt = select(Policy).where(Policy.id == policy_id)
+    if for_update:
+        # Held until the caller commits; refreshes a copy already in the session.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    policy = await db.scalar(stmt)
     if policy is None:
         raise NotFoundError("Policy not found.", code="POLICY_NOT_FOUND")
     return policy
@@ -403,7 +415,7 @@ async def list_policies(
 async def cancel_policy(
     db: AsyncSession, policy_id: uuid.UUID, reason: str, actor: User
 ) -> Policy:
-    policy = await get_policy(db, policy_id)
+    policy = await get_policy(db, policy_id, for_update=True)
     if policy.status not in {PolicyStatus.active, PolicyStatus.lapsed}:
         raise AppError(
             f"Cannot cancel a policy in status '{policy.status}'.",
@@ -449,7 +461,7 @@ async def reinstate_policy(
     A lapsed policy with no recorded lapse time (legacy or seeded rows) has no
     provable lapse date, so it is not refused on the window.
     """
-    policy = await get_policy(db, policy_id)
+    policy = await get_policy(db, policy_id, for_update=True)
     if policy.status != PolicyStatus.lapsed:
         raise AppError(
             "Only lapsed policies can be reinstated.",

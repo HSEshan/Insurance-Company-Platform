@@ -56,14 +56,19 @@ async def list_endorsements(
 
 
 async def get_endorsement(
-    db: AsyncSession, policy_id: uuid.UUID, endorsement_id: uuid.UUID
+    db: AsyncSession,
+    policy_id: uuid.UUID,
+    endorsement_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> Endorsement:
-    endorsement = await db.scalar(
-        select(Endorsement).where(
-            Endorsement.id == endorsement_id,
-            Endorsement.policy_id == policy_id,
-        )
+    stmt = select(Endorsement).where(
+        Endorsement.id == endorsement_id,
+        Endorsement.policy_id == policy_id,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    endorsement = await db.scalar(stmt)
     if endorsement is None:
         raise NotFoundError("Endorsement not found.", code="ENDORSEMENT_NOT_FOUND")
     return endorsement
@@ -75,7 +80,13 @@ async def create_endorsement(
     actor: User,
     payload: EndorsementCreate,
 ) -> Endorsement:
-    policy = await db.scalar(select(Policy).where(Policy.id == policy_id))
+    # Locked so two requests can't count the same rows and pick the same number.
+    policy = await db.scalar(
+        select(Policy)
+        .where(Policy.id == policy_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if policy is None:
         raise NotFoundError("Policy not found.", code="POLICY_NOT_FOUND")
     if policy.status != PolicyStatus.active:
@@ -122,7 +133,7 @@ async def approve_endorsement(
     endorsement_id: uuid.UUID,
     actor: User,
 ) -> Endorsement:
-    endorsement = await get_endorsement(db, policy_id, endorsement_id)
+    endorsement = await get_endorsement(db, policy_id, endorsement_id, for_update=True)
     if endorsement.status != EndorsementStatus.pending:
         raise AppError(
             f"Cannot approve endorsement in status '{endorsement.status}'.",
@@ -140,7 +151,13 @@ async def approve_endorsement(
             f"${LARGE_ENDORSEMENT_THRESHOLD} require manager approval."
         )
 
-    policy = await db.scalar(select(Policy).where(Policy.id == policy_id))
+    # Locked so two approvals add up instead of the last one winning.
+    policy = await db.scalar(
+        select(Policy)
+        .where(Policy.id == policy_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if policy is None:
         raise NotFoundError("Policy not found.", code="POLICY_NOT_FOUND")
     if policy.status != PolicyStatus.active:
@@ -204,7 +221,7 @@ async def reject_endorsement(
     actor: User,
     reason: str | None = None,
 ) -> Endorsement:
-    endorsement = await get_endorsement(db, policy_id, endorsement_id)
+    endorsement = await get_endorsement(db, policy_id, endorsement_id, for_update=True)
     if endorsement.status != EndorsementStatus.pending:
         raise AppError(
             f"Cannot reject endorsement in status '{endorsement.status}'.",

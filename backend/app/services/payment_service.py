@@ -46,17 +46,27 @@ _STAFF: frozenset[UserRole] = frozenset(
 )
 
 
-async def get_schedule(db: AsyncSession, schedule_id: uuid.UUID) -> PremiumSchedule:
-    schedule = await db.scalar(
-        select(PremiumSchedule).where(PremiumSchedule.id == schedule_id)
-    )
+async def get_schedule(
+    db: AsyncSession, schedule_id: uuid.UUID, *, for_update: bool = False
+) -> PremiumSchedule:
+    stmt = select(PremiumSchedule).where(PremiumSchedule.id == schedule_id)
+    if for_update:
+        # Held until the caller commits; refreshes a copy already in the session.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    schedule = await db.scalar(stmt)
     if schedule is None:
         raise NotFoundError("Installment not found.", code="SCHEDULE_NOT_FOUND")
     return schedule
 
 
-async def get_payment(db: AsyncSession, payment_id: uuid.UUID) -> Payment:
-    payment = await db.scalar(select(Payment).where(Payment.id == payment_id))
+async def get_payment(
+    db: AsyncSession, payment_id: uuid.UUID, *, for_update: bool = False
+) -> Payment:
+    stmt = select(Payment).where(Payment.id == payment_id)
+    if for_update:
+        # Held until the caller commits; refreshes a copy already in the session.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    payment = await db.scalar(stmt)
     if payment is None:
         raise NotFoundError("Payment not found.", code="PAYMENT_NOT_FOUND")
     return payment
@@ -107,7 +117,9 @@ async def record_premium_payment(
     if actor.role not in _RECORDERS:
         raise ForbiddenError("Only an agent or manager can record payments.")
 
-    schedule = await get_schedule(db, payload.schedule_id)
+    # Locked before the balance is read, so two collections can't both pass it.
+    # Lock order everywhere: payment, then installment, then policy.
+    schedule = await get_schedule(db, payload.schedule_id, for_update=True)
     policy = await policy_service.get_policy(db, schedule.policy_id)
     await policy_service.assert_policy_access(db, policy, actor)
 
@@ -198,7 +210,7 @@ async def void_payment(
     if actor.role not in _VOIDERS:
         raise ForbiddenError("Only a manager can void a payment.")
 
-    payment = await get_payment(db, payment_id)
+    payment = await get_payment(db, payment_id, for_update=True)
     if payment.status == PaymentStatus.voided:
         raise AppError(
             "This payment has already been voided.",
@@ -214,7 +226,7 @@ async def void_payment(
     # Reversing the money must reopen the installment it settled, otherwise the
     # policy would look current on a balance that is owed again.
     if payment.schedule_id:
-        schedule = await get_schedule(db, payment.schedule_id)
+        schedule = await get_schedule(db, payment.schedule_id, for_update=True)
         await db.flush()
         await _refresh_schedule_status(db, schedule)
 
@@ -404,7 +416,7 @@ async def settle_payment(db: AsyncSession, payment_id: uuid.UUID) -> SettlementR
     if payment.schedule_id:
         # Only completed money counts toward the installment, but re-deriving
         # either way keeps the schedule honest (specs §6.7).
-        schedule = await get_schedule(db, payment.schedule_id)
+        schedule = await get_schedule(db, payment.schedule_id, for_update=True)
         await db.flush()
         await _refresh_schedule_status(db, schedule)
 

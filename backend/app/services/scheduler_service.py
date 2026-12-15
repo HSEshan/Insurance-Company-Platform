@@ -62,10 +62,13 @@ async def check_overdue_premiums(
     notified = 0
     pending_emails: list[uuid.UUID] = []
 
+    # Locked until the commit below: a payment either lands first and is counted,
+    # or waits for the sweep. Ordered so overlapping sweeps can't deadlock.
     schedules = list(
         (
             await db.scalars(
-                select(PremiumSchedule).where(
+                select(PremiumSchedule)
+                .where(
                     PremiumSchedule.due_date < today,
                     PremiumSchedule.status.in_(
                         [
@@ -75,6 +78,9 @@ async def check_overdue_premiums(
                         ]
                     ),
                 )
+                .order_by(PremiumSchedule.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).all()
     )
@@ -157,7 +163,13 @@ async def _lapse_policies_past_grace(
     """Lapse active policies whose oldest unpaid installment is past the grace window."""
     cutoff = today - timedelta(days=settings.PREMIUM_LAPSE_DAYS)
     active = list(
-        (await db.scalars(select(Policy).where(Policy.status == PolicyStatus.active))).all()
+        (
+            await db.scalars(
+                select(Policy)
+                .where(Policy.status == PolicyStatus.active)
+                .order_by(Policy.id)
+            )
+        ).all()
     )
     lapsed = 0
     emails: list[uuid.UUID] = []
@@ -177,6 +189,16 @@ async def _lapse_policies_past_grace(
         # Confirm there is still a real balance — a status drift shouldn't lapse anyone.
         paid = await billing.paid_to_date(db, oldest_unpaid.id)
         if billing.outstanding_balance(oldest_unpaid.amount_due, paid) <= billing.ZERO:
+            continue
+
+        # Cancelled, or lapsed by an overlapping sweep, since the list was read?
+        locked = await db.scalar(
+            select(Policy)
+            .where(Policy.id == policy.id, Policy.status == PolicyStatus.active)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
             continue
 
         policy.status = PolicyStatus.lapsed

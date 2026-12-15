@@ -299,6 +299,14 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
             code="INCIDENT_BEFORE_COVERAGE",
             status_code=422,
         )
+    if payload.incident_date > policy.expiration_date:
+        # Nothing moves a policy out of "active" when its term ends, so the
+        # status check above doesn't cover this.
+        raise AppError(
+            "Incident date is after the policy expiration date.",
+            code="INCIDENT_AFTER_COVERAGE",
+            status_code=422,
+        )
 
     reported = date.today()
     # Score what the Numeric(12, 2) column will store, so the worker's re-score
@@ -551,7 +559,7 @@ async def rescore_claim_fraud(
 async def assign_claim(
     db: AsyncSession, claim_id: uuid.UUID, adjuster_id: uuid.UUID
 ) -> Claim:
-    claim = await get_claim(db, claim_id)
+    claim = await get_claim(db, claim_id, for_update=True)
     if claim.status not in {ClaimStatus.submitted, ClaimStatus.assigned}:
         raise AppError(
             f"Cannot assign claim in status '{claim.status}'.",
@@ -590,7 +598,7 @@ async def assign_claim(
 
 
 async def start_investigation(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status not in {
         ClaimStatus.assigned,
         ClaimStatus.info_requested,
@@ -618,7 +626,7 @@ def _assert_adjuster_or_manager(claim: Claim, actor: User) -> None:
 async def request_info(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, message: str
 ) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status not in {ClaimStatus.investigating, ClaimStatus.assigned}:
         raise AppError(
             f"Cannot request info for claim in status '{claim.status}'.",
@@ -770,7 +778,7 @@ async def reject_claim(
 async def dispute_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, reason: str
 ) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if actor.role != UserRole.customer and actor.role != UserRole.super_admin:
         raise ForbiddenError("Only the customer can dispute a rejection.")
     if claim.status != ClaimStatus.rejected:
@@ -888,7 +896,7 @@ async def resolve_dispute(
 
 
 async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status != ClaimStatus.approved:
         raise AppError(
             "Only approved claims can be paid.",
@@ -956,7 +964,7 @@ async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim
 
 
 async def close_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
-    claim = await get_claim_for(db, claim_id, actor)
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status not in {ClaimStatus.paid, ClaimStatus.rejected}:
         raise AppError(
             "Only paid or finally rejected claims can be closed.",

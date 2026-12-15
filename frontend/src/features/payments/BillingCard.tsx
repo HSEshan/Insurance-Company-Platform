@@ -78,6 +78,8 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
     Promise.all([
       qc.invalidateQueries({ queryKey: ["policy", policyId] }),
       qc.invalidateQueries({ queryKey: ["policy-payments", policyId] }),
+      qc.invalidateQueries({ queryKey: ["payments"] }),
+      qc.invalidateQueries({ queryKey: ["reports"] }),
     ]);
 
   const record = useMutation({

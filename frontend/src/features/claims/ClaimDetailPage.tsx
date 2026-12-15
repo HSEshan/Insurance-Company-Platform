@@ -120,6 +120,9 @@ export function ClaimDetailPage() {
   const invalidate = async () => {
     await qc.invalidateQueries({ queryKey: ["claim", id] });
     await qc.invalidateQueries({ queryKey: ["claims"] });
+    // A payout also adds a payment.
+    await qc.invalidateQueries({ queryKey: ["payments"] });
+    await qc.invalidateQueries({ queryKey: ["reports"] });
   };
 
   const run = useMutation({

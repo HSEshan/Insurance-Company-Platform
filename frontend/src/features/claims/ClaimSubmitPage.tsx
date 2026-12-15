@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage } from "../../lib/api";
 import {
   Alert,
@@ -27,6 +27,7 @@ const TYPES_BY_POLICY: Record<PolicyType, ClaimType[]> = {
 
 export function ClaimSubmitPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const role = useAuthStore((s) => s.user?.role);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -77,6 +78,8 @@ export function ClaimSubmitPage() {
       });
       const claim = res.data.data;
       if (!claim) throw new Error("No claim returned");
+      await qc.invalidateQueries({ queryKey: ["claims"] });
+      await qc.invalidateQueries({ queryKey: ["reports"] });
       navigate(`/claims/${claim.id}`);
     } catch (err) {
       setError(getErrorMessage(err, "Could not submit claim."));

@@ -60,6 +60,8 @@ export function QuoteDetailPage() {
     onSuccess: async (data, path) => {
       await invalidate();
       if (path.endsWith("/bind") && data && "id" in data) {
+        await qc.invalidateQueries({ queryKey: ["policies"] });
+        await qc.invalidateQueries({ queryKey: ["reports"] });
         navigate(`/policies/${data.id}`);
       }
     },

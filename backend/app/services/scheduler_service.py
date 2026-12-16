@@ -24,6 +24,7 @@ from app.models.enums import (
     NotificationType,
     PolicyStatus,
     PremiumScheduleStatus,
+    UserRole,
 )
 from app.models.notification import Notification
 from app.models.policy import Policy
@@ -207,15 +208,13 @@ async def _lapse_policies_past_grace(
             f"unpaid for {settings.PREMIUM_LAPSE_DAYS}+ days."
         )
         policy.cancelled_at = datetime.now(UTC)
-        nid = await _notify_policy_lapsed(db, policy)
-        if nid is not None:
-            emails.append(nid)
+        emails.extend(await _notify_policy_lapsed(db, policy))
         lapsed += 1
         logger.info("Lapsed policy %s for non-payment", policy.policy_number)
     return lapsed, emails
 
 
-async def _notify_policy_lapsed(db: AsyncSession, policy: Policy) -> uuid.UUID | None:
+async def _notify_policy_lapsed(db: AsyncSession, policy: Policy) -> list[uuid.UUID]:
     notification = await notification_service.notify_customer(
         db,
         policy.customer_id,
@@ -230,7 +229,21 @@ async def _notify_policy_lapsed(db: AsyncSession, policy: Policy) -> uuid.UUID |
         related_entity_type="policy",
         related_entity_id=policy.id,
     )
-    return notification.id if notification else None
+    emails = await notification_service.notify_staff(
+        db,
+        assigned_id=policy.agent_id,
+        assigned_role=UserRole.agent,
+        include_manager=True,
+        customer_notice=notification,
+        notification_type=NotificationType.policy_lapsed,
+        title="Policy lapsed for non-payment",
+        body=f"Policy {policy.policy_number} has lapsed for non-payment.",
+        related_entity_type="policy",
+        related_entity_id=policy.id,
+    )
+    if notification:
+        emails.append(notification.id)
+    return emails
 
 
 async def cleanup_storage(db: AsyncSession) -> CleanupResult:

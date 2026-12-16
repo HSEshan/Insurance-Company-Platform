@@ -185,6 +185,7 @@ async def test_mark_all_read_touches_only_my_unread_rows() -> None:
     assert all(n.is_read for n in mine)
     assert [n.is_read for n in theirs] == [False]
     assert db.commits == 1
+    assert await notification_service.mark_all_read(db, me) == 0
 
 
 async def test_get_notification_404() -> None:

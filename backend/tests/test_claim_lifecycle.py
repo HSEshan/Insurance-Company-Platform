@@ -28,10 +28,12 @@ from app.models.enums import (
     PolicyType,
     UserRole,
 )
+from app.models.notification import Notification
 from app.models.policy import Policy
 from app.schemas.claim import ClaimApprove, ClaimCreate, ClaimReject, ClaimResolveDispute
 from app.services import claim_service, notification_service
 from app.workers import tasks as worker_tasks
+from tests.memory_db import MemoryDB
 from tests.test_claim_access import FakeSession, make_claim, make_user
 
 
@@ -539,3 +541,19 @@ async def test_only_paid_or_rejected_claims_close(status: ClaimStatus) -> None:
             FakeSession(claim), claim.id, make_user(UserRole.manager)
         )
     assert exc.value.code == "INVALID_CLAIM_STATUS"
+
+
+@pytest.mark.parametrize("active", [True, False])
+async def test_dispute_notifies_active_staff_once(active: bool) -> None:
+    manager = make_user(UserRole.manager)
+    inactive = make_user(UserRole.manager)
+    inactive.is_active = False
+    adjuster = make_user(UserRole.adjuster)
+    adjuster.is_active = active
+    claim = make_claim(status=ClaimStatus.rejected, adjuster_id=adjuster.id)
+    db = MemoryDB(claim, inactive, manager, adjuster)
+    await claim_service.dispute_claim(db, claim.id, make_user(UserRole.super_admin), "x")
+    recipients = [n.user_id for n in db.added_of(Notification)]
+    assert recipients.count(manager.id) == 1
+    assert recipients.count(adjuster.id) == int(active)
+    assert inactive.id not in recipients

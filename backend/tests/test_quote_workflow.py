@@ -52,7 +52,7 @@ class Notices:
     async def notify_customer(self, _db, customer_id, **kw):
         if self.no_user:
             return None
-        note = SimpleNamespace(id=uuid.uuid4())
+        note = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4())
         self.sent.append({"customer_id": customer_id, "id": note.id, **kw})
         return note
 
@@ -699,7 +699,7 @@ async def test_draft_cannot_be_rejected_directly() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Bugs (strict xfail)                                                          #
+# Approval, rejection and audit history                                        #
 # --------------------------------------------------------------------------- #
 async def test_quote_rejection_is_audited() -> None:
     quote = make_quote()
@@ -720,23 +720,22 @@ async def test_quote_for_a_since_declined_customer_cannot_be_approved() -> None:
     assert quote.status != QuoteStatus.approved
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "BUG: specs.md §6.8 routes quote.approved to the customer AND the agent; "
-        "approve_quote only notifies the customer."
-    ),
-)
-async def test_quote_approval_also_notifies_the_quoting_agent(notices: Notices) -> None:
+@pytest.mark.parametrize("active", [True, False])
+async def test_quote_approval_also_notifies_the_quoting_agent(
+    notices: Notices, active: bool
+) -> None:
     quote = make_quote()
-    quote.agent_id = uuid.uuid4()
-    db = MemoryDB(quote)
+    agent = make_user(UserRole.agent)
+    agent.is_active = active
+    quote.agent_id = agent.id
+    db = MemoryDB(quote, agent)
     await quote_service.approve_quote(db, quote.id, make_user(UserRole.manager))
     from app.models.notification import Notification
 
     agent_notes = [n for n in db.added_of(Notification) if n.user_id == quote.agent_id]
-    assert agent_notes, "no notification for the quoting agent"
+    assert len(agent_notes) == int(active)
+    if active:
+        assert notices.queued.count(agent_notes[0].id) == 1
 
 
 async def test_quote_create_update_and_submit_are_audited() -> None:

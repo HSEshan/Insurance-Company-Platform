@@ -382,10 +382,23 @@ async def approve_quote(db: AsyncSession, quote_id: uuid.UUID, actor: User) -> Q
         related_entity_type="quote",
         related_entity_id=quote.id,
     )
+    emails = await notification_service.notify_staff(
+        db,
+        assigned_id=quote.agent_id,
+        assigned_role=UserRole.agent,
+        customer_notice=notif,
+        notification_type=NotificationType.quote_ready,
+        title="Quote approved",
+        body=f"Quote {quote.id} is approved and ready to bind.",
+        related_entity_type="quote",
+        related_entity_id=quote.id,
+    )
     await db.commit()
     await db.refresh(quote)
     if notif:
         notification_service.queue_email(notif.id)
+    for nid in emails:
+        notification_service.queue_email(nid)
     return quote
 
 

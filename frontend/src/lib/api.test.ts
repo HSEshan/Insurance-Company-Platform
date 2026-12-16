@@ -192,6 +192,23 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(error)).toBe("Policy not found.");
   });
 
+  it("reads the message when a file download is refused", async () => {
+    server.use(
+      http.get(`${API}/receipt`, () =>
+        HttpResponse.json(
+          { success: false, error: { code: "NOT_COMPLETED", message: "No receipt yet." } },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const error = await api
+      .get("/receipt", { responseType: "blob" })
+      .catch((e: unknown) => e);
+
+    expect(getErrorMessage(error)).toBe("No receipt yet.");
+  });
+
   it("falls back for non-Axios errors", () => {
     expect(getErrorMessage(new Error("boom"), "Try again.")).toBe("Try again.");
   });

@@ -74,9 +74,23 @@ api.interceptors.response.use(
         return api(original);
       }
     }
+    await readBlobError(error);
     return Promise.reject(error);
   },
 );
+
+/**
+ * File downloads ask for a Blob, so a refusal's JSON envelope arrives as one
+ * too. Parse it, or `getErrorMessage` can't see the server's message.
+ */
+async function readBlobError({ response }: AxiosError): Promise<void> {
+  if (!(response?.data instanceof Blob) || !response.data.type.includes("json")) return;
+  try {
+    response.data = JSON.parse(await response.data.text());
+  } catch {
+    // Not valid JSON after all; callers fall back to the generic message.
+  }
+}
 
 /**
  * End the session on the server. Sends the refresh token so the server can

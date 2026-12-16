@@ -15,7 +15,7 @@ early, so the assertion on the stored rows fails.
 Requests go through the real app (``ASGITransport``, real tokens, real
 sessions). Sweeps, settlements and worker bodies have no endpoint and are called
 directly. Faked: the email sender, the Celery publish and the Redis sign-out list.
-Object storage is only used by the published tasks, so it is never reached.
+Object storage is only reached by the decision letter tests, which fake the upload.
 
 Lock order (row locks taken explicitly, then what the writes lock through
 foreign keys). Two paths can only deadlock if they take the same rows in
@@ -55,6 +55,7 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.core import storage
 from app.core.database import get_db
 from app.core.redis_client import get_redis
 from app.core.security import create_access_token, password_fingerprint
@@ -64,6 +65,7 @@ from app.models.base import Base
 from app.models.billing import Payment, PremiumSchedule
 from app.models.claim import Claim, ClaimNote
 from app.models.customer import Customer
+from app.models.document import Document
 from app.models.enums import (
     ClaimStatus,
     ClaimType,
@@ -88,6 +90,7 @@ from app.services import (
     claim_service,
     email_service,
     payment_service,
+    pdf_service,
     scheduler_service,
 )
 from app.workers import tasks as worker_tasks
@@ -186,6 +189,7 @@ class Env:
         self.gate = gate
         self._monitor = monitor
         self._tasks: list[asyncio.Task[Any]] = []
+        self.published: list[tuple[str, tuple[Any, ...]]] = []  # task name, arguments
 
     # --- Requests ---------------------------------------------------------- #
     def start(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
@@ -421,7 +425,6 @@ async def env(scratch_db: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
     redis = AsyncMock(exists=AsyncMock(return_value=0))
     monkeypatch.setitem(app.dependency_overrides, get_redis, lambda: redis)
     monkeypatch.setattr(worker_tasks, "AsyncSessionLocal", sessions)
-    monkeypatch.setattr(worker_tasks, "enqueue", lambda *_, **__: None)
 
     dsn = _url("postgresql", scratch_db)
     async with _connect(dsn) as monitor, _connect(dsn) as gate_conn:
@@ -430,6 +433,11 @@ async def env(scratch_db: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
         # The isolation level production runs at.
         assert await monitor.fetchval("SHOW transaction_isolation") == "read committed"
         environment = Env(sessions, monitor, Gate(gate_conn))
+        monkeypatch.setattr(
+            worker_tasks,
+            "enqueue",
+            lambda task, *args, **_: environment.published.append((task.name, args)),
+        )
         try:
             yield environment
         finally:
@@ -935,6 +943,57 @@ async def test_overlapping_email_tasks_send_one_email(
     assert await env.finish(first, second) == [True, True]
     assert sent == [user.email]
     assert (await env.get(Notification, notification.id)).sent_via_email
+
+
+# --------------------------------------------------------------------------- #
+# Decision letters
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("second", ["same-event", "queued-before-the-event-id"])
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+async def test_overlapping_letter_tasks_file_one_letter(
+    env: Env, monkeypatch: pytest.MonkeyPatch, decision: str, second: str
+) -> None:
+    manager = await env.user(UserRole.manager)
+    claim = await env.claim(await env.policy(), ClaimStatus.investigating)
+    path, body = {
+        "approved": ("approve", {"approved_amount": "432.10"}),
+        "rejected": ("reject", {"reason": "Flood is excluded"}),
+    }[decision]
+    decided = await env.call(manager, "POST", f"/claims/{claim.id}/{path}", body)
+    assert decided.status_code == 200
+
+    # What the endpoint really published, so the audit row is the stored one.
+    letter = worker_tasks.generate_claim_decision_letter.name
+    [args] = [args for name, args in env.published if name == letter]
+    event = await env.get(AuditLog, uuid.UUID(args[3]))
+    assert (event.action, event.entity_id) == (f"claim.{decision}", claim.id)
+    other_args = args if second == "same-event" else args[:3]
+
+    uploads: list[str] = []
+    rendered: list[Any] = []
+    render = pdf_service.render_claim_decision_letter
+
+    async def upload(_bucket: str, key: str, *_: Any) -> None:
+        uploads.append(key)
+
+    def recording_render(data: Any) -> bytes:
+        rendered.append(data)
+        return render(data)
+
+    monkeypatch.setattr(storage, "put_object", upload)
+    monkeypatch.setattr(pdf_service, "render_claim_decision_letter", recording_render)
+
+    await env.gate.close(Claim, claim.id)
+    filed = await env.queue_up(
+        worker_tasks._generate_claim_decision_letter(*args),
+        worker_tasks._generate_claim_decision_letter(*other_args),
+    )
+
+    [document] = await env.all(Document, Document.owner_id == claim.id)
+    assert filed == [str(document.id)] * 2
+    assert uploads == [document.storage_key]
+    expected = (Decimal("432.10"), None) if decision == "approved" else (None, body["reason"])
+    assert [(d.approved_amount, d.reason) for d in rendered] == [expected] * 2
 
 
 # --------------------------------------------------------------------------- #

@@ -139,11 +139,14 @@ async def open_work(db: AsyncSession, user: User) -> OpenWorkSummary:
 async def _count_active_super_admins(db: AsyncSession) -> int:
     # Serialize competing demotions and deactivations. Lock in a consistent
     # order so concurrent checks cannot deadlock while acquiring these rows.
+    # key_share: a plain FOR UPDATE also blocks inserts that reference the user
+    # (audit rows), which deadlocks with a Super Admin deciding a claim or
+    # endorsement that this request is about to reassign.
     ids = await db.scalars(
         select(User.id)
         .where(User.role == UserRole.super_admin, User.is_active.is_(True))
         .order_by(User.id)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     return len(ids.all())
 
@@ -209,6 +212,17 @@ async def _reassign_open_work(
             target_id=reassign_agent_id,
             expected_role=UserRole.agent,
             label="agent",
+        )
+        # The overdue sweep locks policies by id, and a bare UPDATE takes them in
+        # table order, so lock by id first or the two can deadlock.
+        await db.scalars(
+            select(Policy.id)
+            .where(
+                Policy.agent_id == user.id,
+                Policy.status.in_(ACTIVE_BOOK_STATUSES),
+            )
+            .order_by(Policy.id)
+            .with_for_update(key_share=True)
         )
         await db.execute(
             update(Policy)

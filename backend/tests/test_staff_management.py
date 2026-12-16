@@ -20,6 +20,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 from app.api.deps import get_current_user
 from app.core.exceptions import AppError, ConflictError, ForbiddenError, NotFoundError
@@ -392,7 +393,8 @@ async def test_count_locks_active_admin_ids_in_order() -> None:
     db.scalars.assert_awaited_once()
     stmt = db.scalars.await_args.args[0]
     assert list(stmt.selected_columns) == [User.__table__.c.id]
-    assert str(stmt).endswith(f"ORDER BY {User.__tablename__}.id FOR UPDATE")
+    sql = str(stmt.compile(dialect=postgresql.dialect()))
+    assert sql.endswith(f"ORDER BY {User.__tablename__}.id FOR NO KEY UPDATE")
 
 
 async def test_demoting_an_inactive_admin_is_not_blocked_by_the_last_admin_rail() -> None:

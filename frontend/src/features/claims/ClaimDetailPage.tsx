@@ -136,7 +136,13 @@ export function ClaimDetailPage() {
       setError(null);
       await api.post(`/claims/${id}${path}`, body);
     },
-    onSuccess: invalidate,
+    onSuccess: (_, { path, body }) => {
+      // Left in the box, the same note is one click away from being filed twice.
+      if (path === "/notes") {
+        setNoteBody((current) => (current === body?.body ? "" : current));
+      }
+      return invalidate();
+    },
     onError: (err) => setError(getErrorMessage(err, "Action failed.")),
   });
 

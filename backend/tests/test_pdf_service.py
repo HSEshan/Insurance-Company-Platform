@@ -17,7 +17,9 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
+from app.models.audit import AuditLog
 from app.models.billing import Payment, PremiumSchedule
 from app.models.claim import Claim, ClaimNote
 from app.models.customer import Customer
@@ -691,3 +693,85 @@ async def test_try_generate_swallows_and_logs_failures(caplog) -> None:
     assert record.getMessage() == "Could not generate letter X"
     assert record.exc_info is not None
     assert isinstance(record.exc_info[1], ConnectionError)
+
+
+async def test_decision_retry_returns_original_document(monkeypatch) -> None:
+    customer, user = _customer_with_user()
+    policy = _policy(customer, PolicyType.auto)
+    claim = _claim(customer, policy)
+    db = MemoryDB(customer, user, policy, claim)
+    uploads = []
+    statements = []
+    scalar = db.scalar
+
+    async def record(stmt):
+        statements.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return await scalar(stmt)
+
+    monkeypatch.setattr(db, "scalar", record)
+
+    async def put(*args):
+        if not uploads:
+            uploads.append(None)
+            raise OSError("storage unavailable")
+        uploads.append(args)
+
+    monkeypatch.setattr(pdf_service.document_service.storage, "put_object", put)
+    generate = pdf_service.generate_claim_decision_letter
+    with pytest.raises(OSError):
+        await generate(db, claim, decision="approved")
+    assert not db.rows(Document)
+    first = await generate(db, claim, decision="approved")
+    retry = await generate(db, claim, decision="approved")
+    assert retry.id == first.id
+    assert db.rows(Document) == [first]
+    assert len(uploads) == 2
+    assert "FROM claims" in statements[-2] and "FOR UPDATE" in statements[-2]
+    assert "FROM documents" in statements[-1]
+
+
+async def test_delayed_letters_use_their_own_decision(monkeypatch) -> None:
+    customer, user = _customer_with_user()
+    policy = _policy(customer, PolicyType.auto)
+    claim = _claim(customer, policy)
+    original = _note(claim, "Claim rejected: Excluded damage", 0)
+    later = _note(claim, "Claim rejected: Different reason", 5000)
+
+    def event(day, action, **snapshot):
+        return AuditLog(
+            id=uuid.uuid4(),
+            entity_type="claim",
+            entity_id=claim.id,
+            action=action,
+            created_at=datetime(2026, 6, day, 12, tzinfo=UTC),
+            new_value=snapshot,
+        )
+
+    rejected = event(10, "claim.rejected", status="rejected", reason="Excluded damage")
+    upheld = event(11, "claim.dispute_resolved", status="rejected", outcome="upheld")
+    approved = event(12, "claim.dispute_resolved", status="approved", approved_amount="500")
+    db = MemoryDB(customer, user, policy, claim, original, later, rejected, upheld, approved)
+    rendered = []
+
+    async def put(*args):
+        pass
+
+    def render(data):
+        rendered.append(data)
+        return b"pdf"
+
+    monkeypatch.setattr(pdf_service.document_service.storage, "put_object", put)
+    monkeypatch.setattr(pdf_service, "render_claim_decision_letter", render)
+    generate = pdf_service.generate_claim_decision_letter
+    await generate(db, claim, decision="approved", event_id=approved.id)
+    await generate(db, claim, decision="rejected", event_id=rejected.id)
+    last = await generate(db, claim, decision="rejected", event_id=upheld.id)
+    legacy = await generate(db, claim, decision="rejected")
+
+    assert legacy.id == last.id
+    assert len(db.rows(Document)) == 3
+    assert rendered[0].approved_amount == Decimal("500")
+    assert [data.decision_date for data in rendered[:3]] == [
+        date(2026, 6, day) for day in (12, 10, 11)
+    ]
+    assert rendered[1].reason == rendered[2].reason == "Excluded damage"

@@ -111,18 +111,9 @@ async def get_receipt_payment(
 # --------------------------------------------------------------------------- #
 # Commands
 # --------------------------------------------------------------------------- #
-async def record_premium_payment(
-    db: AsyncSession, actor: User, payload: PaymentCreate
-) -> Payment:
-    if actor.role not in _RECORDERS:
-        raise ForbiddenError("Only an agent or manager can record payments.")
-
-    # Locked before the balance is read, so two collections can't both pass it.
-    # Lock order everywhere: payment, then installment, then policy.
-    schedule = await get_schedule(db, payload.schedule_id, for_update=True)
-    policy = await policy_service.get_policy(db, schedule.policy_id)
-    await policy_service.assert_policy_access(db, policy, actor)
-
+async def _check_installment_balance(
+    db: AsyncSession, schedule: PremiumSchedule, amount: Decimal
+) -> None:
     if schedule.status == PremiumScheduleStatus.waived:
         raise AppError(
             "This installment has been waived and cannot take a payment.",
@@ -140,13 +131,28 @@ async def record_premium_payment(
         )
     # There is no credit-balance model here, so money with nowhere to go is
     # refused rather than silently absorbed.
-    if payload.amount > balance:
+    if amount > balance:
         raise AppError(
             f"Payment exceeds the outstanding balance of ${balance:,.2f} "
             f"on this installment.",
             code="PAYMENT_EXCEEDS_BALANCE",
             status_code=422,
         )
+
+
+async def record_premium_payment(
+    db: AsyncSession, actor: User, payload: PaymentCreate
+) -> Payment:
+    if actor.role not in _RECORDERS:
+        raise ForbiddenError("Only an agent or manager can record payments.")
+
+    # Locked before the balance is read, so two collections can't both pass it.
+    # Lock order everywhere: payment, then installment, then policy.
+    schedule = await get_schedule(db, payload.schedule_id, for_update=True)
+    policy = await policy_service.get_policy(db, schedule.policy_id)
+    await policy_service.assert_policy_access(db, policy, actor)
+
+    await _check_installment_balance(db, schedule, payload.amount)
 
     if payload.method in billing.SELF_REFERENCING_METHODS and not payload.reference_number:
         raise AppError(
@@ -396,7 +402,10 @@ async def settle_payment(db: AsyncSession, payment_id: uuid.UUID) -> SettlementR
     on success; the caller queues the email for ``notification_id`` afterwards.
     """
     payment = await db.scalar(
-        select(Payment).where(Payment.id == payment_id).with_for_update()
+        select(Payment)
+        .where(Payment.id == payment_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if payment is None:
         return SettlementResult(payment_id, "not_found", None)
@@ -404,6 +413,13 @@ async def settle_payment(db: AsyncSession, payment_id: uuid.UUID) -> SettlementR
         return SettlementResult(payment_id, "skipped", payment.status)
 
     decision = simulate_settlement(payment.method, payment.amount)
+    schedule = None
+    if payment.schedule_id:
+        schedule = await get_schedule(db, payment.schedule_id, for_update=True)
+        if decision.status == PaymentStatus.completed:
+            # Check before a flush can count this payment toward its own balance.
+            await _check_installment_balance(db, schedule, payment.amount)
+
     payment.status = decision.status
     payment.processed_at = datetime.now(UTC)
     if not payment.reference_number and payment.method is not None:
@@ -413,10 +429,7 @@ async def settle_payment(db: AsyncSession, payment_id: uuid.UUID) -> SettlementR
             f"{payment.notes + ' | ' if payment.notes else ''}{decision.reason}"
         )
 
-    if payment.schedule_id:
-        # Only completed money counts toward the installment, but re-deriving
-        # either way keeps the schedule honest (specs §6.7).
-        schedule = await get_schedule(db, payment.schedule_id, for_update=True)
+    if schedule is not None:
         await db.flush()
         await _refresh_schedule_status(db, schedule)
 

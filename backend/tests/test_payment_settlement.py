@@ -12,6 +12,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.core.exceptions import AppError
 from app.models.audit import AuditLog
 from app.models.billing import Payment, PremiumSchedule
 from app.models.enums import (
@@ -103,10 +104,33 @@ def test_ordinary_amounts_settle() -> None:
 # --------------------------------------------------------------------------- #
 # settle_payment
 # --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("status", "paid", "code"),
+    [
+        (PremiumScheduleStatus.waived, "0", "INSTALLMENT_WAIVED"),
+        (PremiumScheduleStatus.paid, "120", "INSTALLMENT_ALREADY_PAID"),
+        (PremiumScheduleStatus.upcoming, "0.01", "PAYMENT_EXCEEDS_BALANCE"),
+    ],
+)
+async def test_settlement_refuses_uncollectible_amount(status, paid, code) -> None:
+    schedule = _schedule()
+    schedule.status = status
+    payment = _payment(schedule_id=schedule.id)
+    db = QueueSession(payment, schedule, Decimal(paid))
+
+    with pytest.raises(AppError) as exc:
+        await settle_payment(db, payment.id)
+
+    assert exc.value.code == code
+    assert payment.status == PaymentStatus.pending
+    assert payment.processed_at is None and payment.reference_number is None
+    assert not db.added and not db.commits
+
+
 async def test_pending_premium_settles_and_marks_installment_paid() -> None:
     schedule = _schedule()
     payment = _payment(schedule_id=schedule.id)
-    db = QueueSession(payment, schedule, Decimal("120.00"), uuid.uuid4())
+    db = QueueSession(payment, schedule, Decimal("0"), Decimal("120.00"), uuid.uuid4())
 
     result = await settle_payment(db, payment.id)
 

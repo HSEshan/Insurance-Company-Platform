@@ -12,7 +12,6 @@ import type {
 
 const STAFF_ROLES: StaffRole[] = ["agent", "adjuster", "manager", "super_admin"];
 
-
 export function AdminUsersPage() {
   const queryClient = useQueryClient();
   const [roleFilter, setRoleFilter] = useState<StaffRole | "">("");

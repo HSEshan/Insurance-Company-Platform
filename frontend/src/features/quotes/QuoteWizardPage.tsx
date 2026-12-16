@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage, listAll } from "../../lib/api";
 import {
   Alert,
@@ -118,6 +118,7 @@ const defaultLifeDetails = {
 
 export function QuoteWizardPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const role = useAuthStore((s) => s.user?.role);
   const isStaff = role === "agent" || role === "manager" || role === "super_admin";
 
@@ -235,6 +236,8 @@ export function QuoteWizardPage() {
       const res = await api.post<Envelope<Quote>>("/quotes", body);
       const quote = res.data.data;
       if (!quote) throw new Error("No quote returned");
+      await qc.invalidateQueries({ queryKey: ["quotes"] });
+      await qc.invalidateQueries({ queryKey: ["reports"] });
       navigate(`/quotes/${quote.id}`);
     } catch (err) {
       setError(getErrorMessage(err, "Could not create quote."));

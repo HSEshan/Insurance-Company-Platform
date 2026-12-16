@@ -83,6 +83,7 @@ export function PolicyDetailPage() {
     await qc.invalidateQueries({ queryKey: ["policy", id] });
     await qc.invalidateQueries({ queryKey: ["endorsements", id] });
     await qc.invalidateQueries({ queryKey: ["policies"] });
+    await qc.invalidateQueries({ queryKey: ["reports"] });
   };
 
   const cancelMut = useMutation({

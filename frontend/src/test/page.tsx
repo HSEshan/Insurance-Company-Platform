@@ -14,9 +14,13 @@ export const account = makeUser({
   last_name: "Fixture",
 });
 
-export function page(element: ReactElement, role?: UserRole, path = "/", url = "/") {
+export const testClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+
+export function page(
+  element: ReactElement, role?: UserRole, path = "/", url = "/", client = testClient(),
+) {
   if (role) useAuthStore.getState().setAuth({ ...account, role }, "access", "refresh");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={client}>

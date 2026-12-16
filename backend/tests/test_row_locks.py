@@ -71,6 +71,7 @@ CASES = {
     ),
     "request_info": ("claims", lambda db: claim_service.request_info(db, ID, actor(), "x")),
     "dispute": ("claims", lambda db: claim_service.dispute_claim(db, ID, actor(), "x")),
+    "add_note": ("claims", lambda db: claim_service.add_note(db, ID, actor(), MagicMock())),
     "pay_claim": ("claims", lambda db: claim_service.pay_claim(db, ID, actor())),
     "close_claim": ("claims", lambda db: claim_service.close_claim(db, ID, actor())),
     "collect": (

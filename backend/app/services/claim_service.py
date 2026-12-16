@@ -990,7 +990,9 @@ async def list_notes(
 async def add_note(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimNoteCreate
 ) -> ClaimNote:
-    claim = await get_claim_for(db, claim_id, actor)
+    # Locked because an investigation note also moves the status: a decision
+    # committed since an unlocked read would be overwritten.
+    claim = await get_claim_for(db, claim_id, actor, for_update=True)
     _assert_adjuster_or_manager(claim, actor)
     visible = payload.is_visible_to_customer or payload.note_type in {
         ClaimNoteType.customer_facing,

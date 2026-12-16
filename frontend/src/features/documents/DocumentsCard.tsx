@@ -151,9 +151,11 @@ export function DocumentsCard({
         checksum_sha256: await sha256Hex(file),
       });
     },
-    onSuccess: () => {
+    onSuccess: invalidate,
+    // Also after a failure: re-picking a file that is still selected fires no
+    // change event, so a retry would do nothing.
+    onSettled: () => {
       if (fileInputRef.current) fileInputRef.current.value = "";
-      return invalidate();
     },
     onError: (err) => setError(getErrorMessage(err, "Upload failed.")),
   });

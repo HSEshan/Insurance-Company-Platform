@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getErrorMessage } from "../../lib/api";
+import { api, getErrorMessage, listAll } from "../../lib/api";
 import { Alert, Button, Card, Field, Input, Select } from "../../components/ui";
 import type {
   Envelope,
-  Meta,
   OpenWorkSummary,
   StaffCreateResult,
   StaffRole,
@@ -12,7 +11,6 @@ import type {
 } from "../../types";
 
 const STAFF_ROLES: StaffRole[] = ["agent", "adjuster", "manager", "super_admin"];
-const PER_PAGE = 50;
 
 export function AdminUsersPage() {
   const queryClient = useQueryClient();
@@ -35,39 +33,37 @@ export function AdminUsersPage() {
   const [reassignAgentId, setReassignAgentId] = useState("");
   const [reassignAdjusterId, setReassignAdjusterId] = useState("");
 
-  const { data, isLoading, isError } = useQuery({
+  const { data: staff, isLoading, isError } = useQuery({
     queryKey: ["admin-users", { roleFilter, includeInactive }],
     placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const res = await api.get<Envelope<User[]>>("/admin/users", {
-        params: {
-          page: 1,
-          per_page: PER_PAGE,
-          role: roleFilter || undefined,
-          include_inactive: includeInactive,
-        },
-      });
-      return {
-        items: res.data.data ?? [],
-        meta: res.data.meta ?? (null as Meta | null),
-      };
-    },
+    queryFn: () =>
+      listAll<User>("/admin/users", {
+        include_inactive: String(includeInactive),
+        ...(roleFilter ? { role: roleFilter } : {}),
+      }),
+  });
+
+  // Replacements come from all active staff, whatever the table is filtered to.
+  const { data: activeStaff } = useQuery({
+    queryKey: ["admin-users", "active"],
+    enabled: Boolean(deactivating || editing),
+    queryFn: () => listAll<User>("/admin/users", { include_inactive: "false" }),
   });
 
   const agents = useMemo(
     () =>
-      (data?.items ?? []).filter(
+      (activeStaff ?? []).filter(
         (u) => u.is_active && ["agent", "manager", "super_admin"].includes(u.role),
       ),
-    [data?.items],
+    [activeStaff],
   );
   const adjusters = useMemo(
     () =>
-      (data?.items ?? []).filter(
+      (activeStaff ?? []).filter(
         (u) =>
           u.is_active && ["adjuster", "manager", "super_admin"].includes(u.role),
       ),
-    [data?.items],
+    [activeStaff],
   );
 
   const openWorkQuery = useQuery({
@@ -289,6 +285,7 @@ export function AdminUsersPage() {
 
       <div className="flex flex-wrap gap-3">
         <Select
+          aria-label="Filter by role"
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value as StaffRole | "")}
           className="w-48"
@@ -336,7 +333,7 @@ export function AdminUsersPage() {
                 </td>
               </tr>
             )}
-            {data?.items.map((user) => (
+            {staff?.map((user) => (
               <tr key={user.id}>
                 <td className="px-4 py-3 font-medium text-slate-800">
                   {user.first_name} {user.last_name}

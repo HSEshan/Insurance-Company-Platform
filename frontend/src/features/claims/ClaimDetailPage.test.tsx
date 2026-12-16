@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, it } from "vitest";
 import { account, button, failure, field, ok, page } from "../../test/page";
@@ -38,6 +38,19 @@ const actions: Record<ClaimStatus, Partial<Record<UserRole, string[]>>> = {
 };
 
 describe("ClaimDetailPage", () => {
+  it("clears a saved note so it can't be filed twice, but keeps a refused one", async () => {
+    let refuse = true;
+    server.use(http.post(endpoint + "/notes", () => (refuse ? failure() : ok({}))));
+    const user = await openClaim("investigating", "adjuster");
+    await user.type(field("Add note"), "Called the garage");
+    await user.click(button("Save note"));
+    await screen.findByText("Request refused");
+    expect(field("Add note")).toHaveValue("Called the garage");
+    refuse = false;
+    await user.click(button("Save note"));
+    await waitFor(() => expect(field("Add note")).toHaveValue(""));
+    expect(button("Save note")).toBeDisabled();
+  });
   it.each(Object.keys(actions) as ClaimStatus[])("limits %s actions by role", async (status) => {
     await openClaim(status, "customer");
     for (const role of ["customer", "agent", "adjuster", "manager", "super_admin"] as const) {

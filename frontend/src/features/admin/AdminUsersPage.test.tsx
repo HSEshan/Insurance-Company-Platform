@@ -1,5 +1,5 @@
-import { screen, within } from "@testing-library/react";
-import { http } from "msw";
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { account, button, failure, field, ok, page } from "../../test/page";
 import { API, server } from "../../test/server";
@@ -55,6 +55,40 @@ describe("AdminUsersPage", () => {
     expect(screen.getByText(/Email was not sent/)).toBeVisible();
     await user.click(button("Dismiss"));
     expect(screen.queryByText("temporary-test")).toBeNull();
+  });
+
+  it("lists every account past the first page and offers replacements outside the role filter", async () => {
+    const everyone = [
+      ...Array.from({ length: 100 }, (_, i) => ({
+        ...account, id: `agent-${i}`, role: "agent", first_name: `Agent${i}`,
+      })),
+      { ...target, role: "adjuster" },
+      { ...account, id: "spare", role: "adjuster", first_name: "Spare" },
+    ];
+    server.use(
+      http.get(users, ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        const rows = everyone.filter((u) => !q.get("role") || u.role === q.get("role"));
+        const from = (Number(q.get("page")) - 1) * Number(q.get("per_page"));
+        return HttpResponse.json({
+          success: true,
+          data: rows.slice(from, from + Number(q.get("per_page"))),
+          meta: { page: 1, per_page: 100, total: rows.length },
+        });
+      }),
+      http.get(users + "/agent-0/open-work", () => ok({
+        policies: 0, open_claims: 1, requires_agent_reassign: false, requires_adjuster_reassign: true,
+      })),
+    );
+    const user = page(<AdminUsersPage />, "super_admin");
+    expect(await screen.findByText("Spare Fixture")).toBeVisible();
+
+    await user.selectOptions(field("Filter by role"), "agent");
+    await waitFor(() => expect(screen.queryByText("Spare Fixture")).toBeNull());
+    const row = within(screen.getByText("Agent0 Fixture").closest("tr")!);
+    await user.click(row.getByRole("button", { name: "Deactivate" }));
+    const claims = await screen.findByLabelText("Reassign claims to");
+    expect(await within(claims).findByRole("option", { name: "Spare Fixture (adjuster)" })).toBeVisible();
   });
 
   it("preserves rejected staff details for correction", async () => {

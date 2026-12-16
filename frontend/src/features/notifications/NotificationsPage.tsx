@@ -52,6 +52,8 @@ export function NotificationsPage() {
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+  // Reading the last unread item on the last page removes that page.
+  if (data?.meta && page > totalPages) setPage(totalPages);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -59,6 +61,7 @@ export function NotificationsPage() {
         <h2 className="text-2xl font-bold text-slate-800">Notifications</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Select
+            aria-label="Show notifications"
             value={unreadOnly ? "unread" : "all"}
             onChange={(e) => {
               setUnreadOnly(e.target.value === "unread");

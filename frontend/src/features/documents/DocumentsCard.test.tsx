@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, it } from "vitest";
 import { failure, field, ok, page } from "../../test/page";
@@ -68,6 +68,22 @@ describe("DocumentsCard", () => {
         : undefined },
     ]);
     expect(field("File")).toHaveValue("");
+  });
+
+  it("lets the same file be picked again after a failed upload", async () => {
+    let attempts = 0;
+    server.use(
+      http.get(docs, () => ok([])),
+      http.post(docs + "/presign-upload", () => { attempts += 1; return failure(); }),
+    );
+    const user = await openCard();
+    const file = new File(["abc"], metadata.file_name, { type: metadata.mime_type });
+    await user.upload(field("File"), file);
+    await screen.findByText("Request refused");
+    // Browsers fire no change event when the picked file is already selected.
+    expect(field("File")).toHaveValue("");
+    await user.upload(field("File"), file);
+    await waitFor(() => expect(attempts).toBe(2));
   });
 
   it.each([

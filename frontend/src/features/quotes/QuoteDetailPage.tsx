@@ -43,6 +43,7 @@ export function QuoteDetailPage() {
   const invalidate = async () => {
     await qc.invalidateQueries({ queryKey: ["quote", id] });
     await qc.invalidateQueries({ queryKey: ["quotes"] });
+    await qc.invalidateQueries({ queryKey: ["reports"] });
   };
 
   const action = useMutation({
@@ -61,7 +62,6 @@ export function QuoteDetailPage() {
       await invalidate();
       if (path.endsWith("/bind") && data && "id" in data) {
         await qc.invalidateQueries({ queryKey: ["policies"] });
-        await qc.invalidateQueries({ queryKey: ["reports"] });
         navigate(`/policies/${data.id}`);
       }
     },
@@ -177,10 +177,14 @@ export function QuoteDetailPage() {
             {quote.status === "approved" && (
               <>
                 <div>
-                  <label className="mb-1 block text-xs text-slate-500">
+                  <label
+                    htmlFor="payment_frequency"
+                    className="mb-1 block text-xs text-slate-500"
+                  >
                     Payment frequency
                   </label>
                   <Select
+                    id="payment_frequency"
                     value={frequency}
                     onChange={(e) =>
                       setFrequency(e.target.value as PaymentFrequency)

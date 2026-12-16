@@ -19,6 +19,13 @@ const ENTITY_TYPES = [
   "endorsement",
 ];
 
+// The picker gives a calendar day; the table shows local time, so filter by the
+// viewer's local day. (`new Date("2026-12-01")` alone would be midnight UTC.)
+const startOfDay = (day: string) =>
+  day ? new Date(`${day}T00:00:00`).toISOString() : undefined;
+const endOfDay = (day: string) =>
+  day ? new Date(`${day}T23:59:59.999`).toISOString() : undefined;
+
 export function AuditPage() {
   const [page, setPage] = useState(1);
   const [entityType, setEntityType] = useState("");
@@ -37,8 +44,8 @@ export function AuditPage() {
           per_page: PER_PAGE,
           entity_type: entityType || undefined,
           action: action || undefined,
-          date_from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
-          date_to: dateTo ? new Date(`${dateTo}T23:59:59`).toISOString() : undefined,
+          date_from: startOfDay(dateFrom),
+          date_to: endOfDay(dateTo),
         },
       });
       return {
@@ -58,8 +65,8 @@ export function AuditPage() {
         params: {
           entity_type: entityType || undefined,
           action: action || undefined,
-          date_from: dateFrom ? new Date(dateFrom).toISOString() : undefined,
-          date_to: dateTo ? new Date(`${dateTo}T23:59:59`).toISOString() : undefined,
+          date_from: startOfDay(dateFrom),
+          date_to: endOfDay(dateTo),
         },
         responseType: "blob",
       });
@@ -90,6 +97,7 @@ export function AuditPage() {
 
       <div className="flex flex-wrap gap-3">
         <Select
+          aria-label="Entity type"
           value={entityType}
           onChange={(e) => {
             setEntityType(e.target.value);
@@ -106,6 +114,7 @@ export function AuditPage() {
         </Select>
         <Input
           placeholder="Action prefix (e.g. claim.)"
+          aria-label="Action prefix"
           value={action}
           onChange={(e) => {
             setAction(e.target.value);
@@ -115,6 +124,7 @@ export function AuditPage() {
         />
         <Input
           type="date"
+          aria-label="From date"
           value={dateFrom}
           onChange={(e) => {
             setDateFrom(e.target.value);
@@ -124,6 +134,7 @@ export function AuditPage() {
         />
         <Input
           type="date"
+          aria-label="To date"
           value={dateTo}
           onChange={(e) => {
             setDateTo(e.target.value);

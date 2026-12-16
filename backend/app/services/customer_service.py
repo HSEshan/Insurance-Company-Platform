@@ -219,15 +219,15 @@ async def update_customer(
     customer = await get_customer(db, customer_id)
 
     data = payload.model_dump(exclude_unset=True)
-    phone = data.pop("phone", None)
+    data.pop("phone", None)
     changed_fields: set[str] = set()
     for field, value in data.items():
         if getattr(customer, field) != value:
             changed_fields.add(field)
         setattr(customer, field, value)
-    if phone is not None and customer.user is not None:
+    if "phone" in payload.model_fields_set and customer.user is not None:
         old_phone = customer.user.phone
-        verification_service.apply_phone_change(customer.user, phone)
+        verification_service.apply_phone_change(customer.user, payload.phone)
         if customer.user.phone != old_phone:
             changed_fields.add("phone")
 

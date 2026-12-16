@@ -283,7 +283,23 @@ async def test_phone_change_resets_verification_and_is_audited() -> None:
     assert "+1555" not in repr(entry.new_value)
 
 
-async def test_phone_used_for_sms_mfa_cannot_be_changed() -> None:
+async def test_only_explicit_null_clears_phone() -> None:
+    user = make_user(UserRole.customer)
+    user.phone = "+15551234567"
+    user.phone_verified_at = T0
+    customer = make_customer(user)
+    db = MemoryDB(customer)
+
+    await customer_service.update_customer(db, customer.id, CustomerUpdate())
+    assert user.phone == "+15551234567" and user.phone_verified_at == T0
+    await customer_service.update_customer(db, customer.id, CustomerUpdate(phone=None))
+    assert user.phone is None and user.phone_verified_at is None
+    (entry,) = db.rows(AuditLog)
+    assert entry.new_value == {"fields": ["phone"]}
+
+
+@pytest.mark.parametrize("phone", ["+15559876543", None])
+async def test_phone_used_for_sms_mfa_cannot_be_changed(phone: str | None) -> None:
     user = make_user(UserRole.customer)
     user.phone = "+15551234567"
     user.mfa_method = MfaMethod.sms
@@ -291,7 +307,7 @@ async def test_phone_used_for_sms_mfa_cannot_be_changed() -> None:
     db = MemoryDB(customer)
     with pytest.raises(ConflictError) as exc:
         await customer_service.update_customer(
-            db, customer.id, CustomerUpdate(phone="+15559876543")
+            db, customer.id, CustomerUpdate(phone=phone)
         )
     assert exc.value.code == "PHONE_USED_FOR_MFA"
     assert user.phone == "+15551234567" and db.commits == 0

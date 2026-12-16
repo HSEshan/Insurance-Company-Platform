@@ -52,6 +52,8 @@ export function NotificationsPage() {
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+  // Reading the last unread item on the last page removes that page.
+  if (data?.meta && page > totalPages) setPage(totalPages);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">

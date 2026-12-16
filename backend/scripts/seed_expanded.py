@@ -43,7 +43,9 @@ from app.models.policy import (
 )
 from app.models.quote import Quote
 from app.models.user import User
+from app.schemas.quote import AutoDetailsCreate
 from app.services import billing
+from app.services.rating import AutoRatingInput, rate_quote
 
 
 def written_at(effective: date) -> datetime:
@@ -301,16 +303,23 @@ async def _ensure_quotes(db, customer: Customer, agent: User) -> None:
             continue
 
         today = date.today()
+        inputs = AutoRatingInput(
+            state=customer.state or "OH", driver_age=35, vehicle_year=2022
+        )
+        details = AutoDetailsCreate(
+            vin="4T1G11AK5NU123456", make="Toyota", model="Camry", year=inputs.vehicle_year
+        )
+        rating = rate_quote(PolicyType.auto, inputs)
         quote = Quote(
             customer_id=customer.id,
             policy_type=PolicyType.auto,
             status=status,
-            quoted_premium=Decimal("1600.00"),
-            monthly_premium=Decimal("133.33"),
-            risk_tier=RiskTier.standard,
-            rating_inputs={"seed": True},
-            rating_factors=[{"name": "base", "multiplier": 1.0}],
-            policy_details={"make": "Toyota", "model": "Camry", "year": 2022},
+            quoted_premium=rating.annual_premium,
+            monthly_premium=rating.monthly_premium,
+            risk_tier=rating.risk_tier,
+            rating_inputs=inputs.model_dump(mode="json"),
+            rating_factors=[f.model_dump(mode="json") for f in rating.factors],
+            policy_details=details.model_dump(mode="json"),
             decline_reasons=["SEED decline sample"]
             if status == QuoteStatus.rejected
             else None,

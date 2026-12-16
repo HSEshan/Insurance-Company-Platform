@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.customer import Customer
-from app.models.enums import NotificationType
+from app.models.enums import NotificationType, UserRole
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.notification import NotificationRead
@@ -84,6 +84,51 @@ async def emit_and_queue(
         related_entity_type=related_entity_type,
         related_entity_id=related_entity_id,
     )
+
+
+async def notify_staff(
+    db: AsyncSession,
+    *,
+    assigned_id: uuid.UUID | None,
+    assigned_role: UserRole,
+    include_manager: bool = False,
+    customer_notice: Notification | None = None,
+    notification_type: NotificationType,
+    title: str,
+    body: str,
+    related_entity_type: str,
+    related_entity_id: uuid.UUID,
+) -> list[uuid.UUID]:
+    """Return staff notification IDs for email delivery after commit."""
+    active = select(User.id).where(User.is_active.is_(True))
+    recipients: set[uuid.UUID] = set()
+    if assigned_id is not None:
+        allowed = {assigned_role, UserRole.manager, UserRole.super_admin}
+        assigned = active.where(User.id == assigned_id, User.role.in_(allowed))
+        recipients.update((await db.scalars(assigned)).all())
+    if include_manager:
+        manager = (
+            active.where(User.role == UserRole.manager)
+            .order_by(User.last_name, User.first_name, User.id)
+            .limit(1)
+        )
+        recipients.update((await db.scalars(manager)).all())
+    if customer_notice:
+        recipients.discard(customer_notice.user_id)
+
+    emails = []
+    for user_id in recipients:
+        notice = await emit(
+            db,
+            user_id=user_id,
+            notification_type=notification_type,
+            title=title,
+            body=body,
+            related_entity_type=related_entity_type,
+            related_entity_id=related_entity_id,
+        )
+        emails.append(notice.id)
+    return emails
 
 
 async def user_id_for_customer(

@@ -82,5 +82,5 @@ async def mark_all_read(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    updated = await notification_service.mark_all_read(db, current_user)
-    return ok(UnreadCount(unread=0 if updated >= 0 else 0))
+    await notification_service.mark_all_read(db, current_user)
+    return ok(UnreadCount(unread=0))

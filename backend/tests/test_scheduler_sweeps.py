@@ -24,11 +24,13 @@ from app.models.enums import (
     PolicyStatus,
     PolicyType,
     PremiumScheduleStatus,
+    UserRole,
 )
 from app.models.notification import Notification
 from app.models.policy import Policy
 from app.services import billing, notification_service, policy_service, scheduler_service
 from tests.memory_db import MemoryDB
+from tests.test_claim_access import make_user
 
 TODAY = date(2026, 12, 9)
 GRACE = settings.PREMIUM_LAPSE_DAYS
@@ -463,27 +465,28 @@ async def test_cancelled_policy_installments_are_not_chased() -> None:
     assert notes(db, NotificationType.payment_overdue) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "BUG (spec): specs.md §6.8 sends policy.lapsed to the customer, their agent "
-        "and a manager; the sweep notifies only the customer."
-    ),
-)
-async def test_lapse_notifies_the_policys_agent() -> None:
+@pytest.mark.parametrize("same_manager", [False, True])
+async def test_lapse_notifies_the_policys_agent(ledger: Ledger, same_manager: bool) -> None:
     cust = make_customer()
     pol = make_policy(cust)
-    pol.agent_id = uuid.uuid4()
+    agent = make_user(UserRole.agent)
+    pol.agent_id = agent.id
     inst = make_installment(
         pol, TODAY - timedelta(days=GRACE + 1), PremiumScheduleStatus.overdue
     )
-    db = MemoryDB(cust, pol, inst)
+    manager = make_user(UserRole.manager)
+    if same_manager:
+        pol.agent_id = manager.id
+    db = MemoryDB(cust, pol, inst, agent, manager)
+    ledger.db = db
     await scheduler_service.check_overdue_premiums(db, today=TODAY)
     assert pol.status == PolicyStatus.lapsed
-    assert [n.user_id for n in notes(db, NotificationType.policy_lapsed)].count(
-        pol.agent_id
-    ) == 1
+    recipients = [n.user_id for n in notes(db, NotificationType.policy_lapsed)]
+    expected = {cust.user_id, pol.agent_id, manager.id}
+    assert len(recipients) == len(expected)
+    assert set(recipients) == expected
+    assert ledger.commits_at_queue == [1] * len(expected)
+    assert set(ledger.queued) == {n.id for n in notes(db, NotificationType.policy_lapsed)}
 
 
 def test_waived_installment_keeps_collections_without_collectible_balance() -> None:

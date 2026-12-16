@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from email.message import EmailMessage
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -93,3 +94,22 @@ async def test_send_email_disabled_logs_the_skip(
     assert [r.getMessage() for r in caplog.records] == [
         "Email notifications disabled; skipping send to a@b.com"
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["subject", "to"])
+@pytest.mark.parametrize("suffix", ["\r\nBcc: extra@example.com", "\n"])
+async def test_invalid_header_fails_before_smtp(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    field: str,
+    suffix: str,
+) -> None:
+    monkeypatch.setattr(settings, "EMAIL_NOTIFICATIONS_ENABLED", True)
+    send = AsyncMock()
+    monkeypatch.setattr(email_service.aiosmtplib, "send", send)
+    headers = {"to": "a@example.com", "subject": "Hello"}
+    headers[field] += suffix
+    assert await email_service.send_email(**headers, body="text") is False
+    send.assert_not_awaited()
+    assert "Failed to send email" in caplog.text

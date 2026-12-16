@@ -797,22 +797,21 @@ async def dispute_claim(
             is_visible_to_customer=True,
         )
     )
-    pending_email: uuid.UUID | None = None
-    if claim.adjuster_id:
-        adj_notif = await notification_service.emit(
-            db,
-            user_id=claim.adjuster_id,
-            notification_type=NotificationType.claim_status_changed,
-            title="Claim disputed",
-            body=f"The customer disputed the decision on {claim.claim_number}.",
-            related_entity_type="claim",
-            related_entity_id=claim.id,
-        )
-        pending_email = adj_notif.id
+    emails = await notification_service.notify_staff(
+        db,
+        assigned_id=claim.adjuster_id,
+        assigned_role=UserRole.adjuster,
+        include_manager=True,
+        notification_type=NotificationType.claim_status_changed,
+        title="Claim disputed",
+        body=f"The customer disputed the decision on {claim.claim_number}.",
+        related_entity_type="claim",
+        related_entity_id=claim.id,
+    )
     await db.commit()
     await db.refresh(claim)
-    if pending_email:
-        notification_service.queue_email(pending_email)
+    for nid in emails:
+        notification_service.queue_email(nid)
     return claim
 
 

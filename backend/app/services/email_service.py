@@ -22,13 +22,17 @@ async def send_email(*, to: str, subject: str, body: str) -> bool:
         logger.info("Email notifications disabled; skipping send to %s", to)
         return False
 
-    message = EmailMessage()
-    message["From"] = f"{settings.MAIL_FROM_NAME} <{settings.MAIL_FROM}>"
-    message["To"] = to
-    message["Subject"] = subject
-    message.set_content(body)
-
     try:
+        sender = f"{settings.MAIL_FROM_NAME} <{settings.MAIL_FROM}>"
+        # EmailMessage can accept a trailing newline in a single-line value.
+        if any("\r" in value or "\n" in value for value in (sender, to, subject)):
+            logger.error("Failed to send email: invalid header")
+            return False
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = to
+        message["Subject"] = subject
+        message.set_content(body)
         await aiosmtplib.send(
             message,
             hostname=settings.MAIL_SERVER,

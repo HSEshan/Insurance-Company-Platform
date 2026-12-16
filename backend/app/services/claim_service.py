@@ -662,7 +662,7 @@ async def request_info(
 
 async def approve_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimApprove
-) -> Claim:
+) -> tuple[Claim, uuid.UUID]:
     # Lock before the status check: a fraud re-score in flight either finishes
     # first (we decide on its score) or sees our decided status and skips.
     claim = await get_claim_for(db, claim_id, actor, for_update=True)
@@ -689,7 +689,7 @@ async def approve_claim(
     old_status = claim.status.value
     claim.approved_amount = payload.approved_amount
     claim.status = ClaimStatus.approved
-    await audit_service.record(
+    event = await audit_service.record(
         db,
         action="claim.approved",
         entity_type="claim",
@@ -717,12 +717,12 @@ async def approve_claim(
     await db.refresh(claim)
     if notif:
         notification_service.queue_email(notif.id)
-    return claim
+    return claim, event.id
 
 
 async def reject_claim(
     db: AsyncSession, claim_id: uuid.UUID, actor: User, payload: ClaimReject
-) -> Claim:
+) -> tuple[Claim, uuid.UUID]:
     # Lock before the status check: a fraud re-score in flight either finishes
     # first (we decide on its score) or sees our decided status and skips.
     claim = await get_claim_for(db, claim_id, actor, for_update=True)
@@ -748,7 +748,7 @@ async def reject_claim(
             is_visible_to_customer=True,
         )
     )
-    await audit_service.record(
+    event = await audit_service.record(
         db,
         action="claim.rejected",
         entity_type="claim",
@@ -772,7 +772,7 @@ async def reject_claim(
     await db.refresh(claim)
     if notif:
         notification_service.queue_email(notif.id)
-    return claim
+    return claim, event.id
 
 
 async def dispute_claim(
@@ -821,7 +821,7 @@ async def resolve_dispute(
     claim_id: uuid.UUID,
     actor: User,
     payload: ClaimResolveDispute,
-) -> Claim:
+) -> tuple[Claim, uuid.UUID]:
     # Lock before the status check: a fraud re-score in flight either finishes
     # first (we decide on its score) or sees our decided status and skips.
     claim = await get_claim_for(db, claim_id, actor, for_update=True)
@@ -856,7 +856,7 @@ async def resolve_dispute(
             "approved_amount": str(payload.approved_amount),
         }
     # specs.md §6.5: all dispute decisions are logged in the audit trail.
-    await audit_service.record(
+    event = await audit_service.record(
         db,
         action="claim.dispute_resolved",
         entity_type="claim",
@@ -892,7 +892,7 @@ async def resolve_dispute(
     await db.refresh(claim)
     if notif:
         notification_service.queue_email(notif.id)
-    return claim
+    return claim, event.id
 
 
 async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:

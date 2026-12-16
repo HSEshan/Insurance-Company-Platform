@@ -210,12 +210,15 @@ async def approve_claim(
     current_user: User = Depends(require_roles(*ADJUSTER_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.approve_claim(db, claim_id, current_user, payload)
+    claim, event_id = await claim_service.approve_claim(
+        db, claim_id, current_user, payload
+    )
     worker_tasks.enqueue(
         worker_tasks.generate_claim_decision_letter,
         str(claim.id),
         "approved",
         str(current_user.id),
+        str(event_id),
         description=f"approval letter for {claim.claim_number}",
     )
     return ok(claim_service.to_read(claim, current_user))
@@ -234,12 +237,15 @@ async def reject_claim(
     current_user: User = Depends(require_roles(*ADJUSTER_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.reject_claim(db, claim_id, current_user, payload)
+    claim, event_id = await claim_service.reject_claim(
+        db, claim_id, current_user, payload
+    )
     worker_tasks.enqueue(
         worker_tasks.generate_claim_decision_letter,
         str(claim.id),
         "rejected",
         str(current_user.id),
+        str(event_id),
         description=f"rejection letter for {claim.claim_number}",
     )
     notes = await claim_service.list_notes(db, claim, current_user)
@@ -279,13 +285,16 @@ async def resolve_dispute(
     current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.resolve_dispute(db, claim_id, current_user, payload)
+    claim, event_id = await claim_service.resolve_dispute(
+        db, claim_id, current_user, payload
+    )
     # A resolved dispute is a fresh determination, so it gets its own letter.
     worker_tasks.enqueue(
         worker_tasks.generate_claim_decision_letter,
         str(claim.id),
-        str(claim.status),
+        "rejected" if payload.uphold_rejection else "approved",
         str(current_user.id),
+        str(event_id),
         description=f"dispute decision letter for {claim.claim_number}",
     )
     notes = await claim_service.list_notes(db, claim, current_user)

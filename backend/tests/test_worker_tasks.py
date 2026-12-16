@@ -208,20 +208,21 @@ def test_declaration_task_swallows_a_generation_failure(worker, monkeypatch, cap
     assert worker["engine"].disposed == 1
 
 
-def test_decision_letter_task_files_the_document(worker, monkeypatch) -> None:
+@pytest.mark.parametrize("event_id", [None, uuid.uuid4()])
+def test_decision_letter_task_files_the_document(worker, monkeypatch, event_id) -> None:
     claim = Claim(id=uuid.uuid4(), claim_number="CLM-2026-004521")
     worker["row"] = claim
     calls = _capture_generation(monkeypatch, "generate_claim_decision_letter")
     actor = uuid.uuid4()
 
     document_id = tasks.generate_claim_decision_letter.run(
-        str(claim.id), "rejected", str(actor)
+        str(claim.id), "rejected", str(actor), *([str(event_id)] if event_id else [])
     )
 
     assert document_id == str(uuid.UUID(int=7))
     [(args, kwargs)] = calls
     assert args[1] is claim
-    assert kwargs == {"decision": "rejected", "actor_id": actor}
+    assert kwargs == {"decision": "rejected", "actor_id": actor, "event_id": event_id}
 
 
 def test_decision_letter_task_without_actor_passes_none(worker, monkeypatch) -> None:

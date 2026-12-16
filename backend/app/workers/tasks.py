@@ -122,7 +122,7 @@ def generate_policy_declaration(policy_id: str, actor_id: str | None = None) -> 
 
 
 async def _generate_claim_decision_letter(
-    claim_id: str, decision: str, actor_id: str | None = None
+    claim_id: str, decision: str, actor_id: str | None = None, event_id: str | None = None
 ) -> str | None:
     from sqlalchemy import select
 
@@ -138,6 +138,7 @@ async def _generate_claim_decision_letter(
                 db,
                 claim,
                 decision=decision,
+                event_id=uuid.UUID(event_id) if event_id else None,
                 actor_id=uuid.UUID(actor_id) if actor_id else None,
             ),
             description=f"{decision} letter for {claim.claim_number}",
@@ -147,10 +148,12 @@ async def _generate_claim_decision_letter(
 
 @celery_app.task(name="app.workers.tasks.generate_claim_decision_letter")
 def generate_claim_decision_letter(
-    claim_id: str, decision: str, actor_id: str | None = None
+    claim_id: str, decision: str, actor_id: str | None = None, event_id: str | None = None
 ) -> str | None:
     """Render and file an approval/rejection letter after adjudication."""
-    return _run(lambda: _generate_claim_decision_letter(claim_id, decision, actor_id))
+    return _run(
+        lambda: _generate_claim_decision_letter(claim_id, decision, actor_id, event_id)
+    )
 
 
 @celery_app.task(name="app.workers.tasks.process_payment")

@@ -18,6 +18,7 @@ from anyio import to_thread
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.audit import AuditLog
 from app.models.billing import Payment, PremiumSchedule
 from app.models.claim import Claim
 from app.models.customer import Customer
@@ -206,30 +207,78 @@ async def generate_policy_declaration(
     )
 
 
+async def _decision_event(
+    db: AsyncSession,
+    claim: Claim,
+    decision: str,
+    event_id: uuid.UUID | None,
+    actor_id: uuid.UUID | None,
+) -> AuditLog | None:
+    # Pre-deploy jobs identify only the actor and outcome.
+    stmt = select(AuditLog).where(
+        AuditLog.entity_type == "claim",
+        AuditLog.entity_id == claim.id,
+        AuditLog.action.in_(("claim.approved", "claim.rejected", "claim.dispute_resolved")),
+    )
+    if event_id is not None:
+        stmt = stmt.where(AuditLog.id == event_id)
+    elif actor_id is not None:
+        stmt = stmt.where(AuditLog.actor_id == actor_id)
+    for event in await db.scalars(stmt.order_by(AuditLog.created_at.desc())):
+        if (event.new_value or {}).get("status") == decision:
+            return event
+    if event_id is not None:
+        raise ValueError("Decision event does not match claim and outcome")
+    return None
+
+
 async def build_decision_letter_data(
-    db: AsyncSession, claim: Claim, *, decision: str
+    db: AsyncSession, claim: Claim, *, decision: str, event: AuditLog | None = None
 ) -> DecisionLetterData:
+    snapshot = (event.new_value or {}) if event else {}
     policy = await db.scalar(select(Policy).where(Policy.id == claim.policy_id))
     adjuster = (
         await db.scalar(select(User).where(User.id == claim.adjuster_id))
         if claim.adjuster_id
         else None
     )
+    amount = None
+    if decision == "approved":
+        amount = Decimal(snapshot["approved_amount"]) if event else claim.approved_amount
     reason = None
     if decision == "rejected":
-        reason = await _latest_rejection_reason(db, claim)
+        reason = snapshot.get("reason")
+        if event and event.action == "claim.dispute_resolved":
+            # An upheld rejection keeps the original adjudicator's reason.
+            original = await db.scalar(
+                select(AuditLog)
+                .where(
+                    AuditLog.entity_type == "claim",
+                    AuditLog.entity_id == claim.id,
+                    AuditLog.action == "claim.rejected",
+                    AuditLog.created_at <= event.created_at,
+                )
+                .order_by(AuditLog.created_at.desc())
+                .limit(1)
+            )
+            if original:
+                reason = (original.new_value or {}).get("reason")
+        if reason is None:
+            reason = await _latest_rejection_reason(
+                db, claim, through=event.created_at if event else None
+            )
 
     return DecisionLetterData(
         claim_number=claim.claim_number,
         policy_number=policy.policy_number if policy else "—",
         claim_type=str(claim.claim_type),
         decision=decision,
-        decision_date=date.today(),
+        decision_date=_utc_date(event.created_at if event else claim.updated_at),
         incident_date=claim.incident_date,
         reported_date=claim.reported_date,
         insured=await _party_for_customer(db, claim.customer_id),
         estimated_damage=claim.estimated_damage,
-        approved_amount=claim.approved_amount,
+        approved_amount=amount,
         reason=reason,
         adjuster_name=(
             f"{adjuster.first_name} {adjuster.last_name}".strip() if adjuster else None
@@ -237,7 +286,9 @@ async def build_decision_letter_data(
     )
 
 
-async def _latest_rejection_reason(db: AsyncSession, claim: Claim) -> str | None:
+async def _latest_rejection_reason(
+    db: AsyncSession, claim: Claim, *, through: datetime | None = None
+) -> str | None:
     """Recover the reason text the adjuster supplied when rejecting.
 
     Only the customer-facing note ``reject_claim`` writes counts: an internal
@@ -247,34 +298,57 @@ async def _latest_rejection_reason(db: AsyncSession, claim: Claim) -> str | None
     from app.models.claim import ClaimNote
     from app.models.enums import ClaimNoteType
 
-    note = await db.scalar(
-        select(ClaimNote)
-        .where(
-            ClaimNote.claim_id == claim.id,
-            ClaimNote.note_type == ClaimNoteType.customer_facing,
-            ClaimNote.is_visible_to_customer.is_(True),
-            ClaimNote.body.like("Claim rejected:%"),
-        )
-        .order_by(ClaimNote.created_at.desc())
-        .limit(1)
+    stmt = select(ClaimNote).where(
+        ClaimNote.claim_id == claim.id,
+        ClaimNote.note_type == ClaimNoteType.customer_facing,
+        ClaimNote.is_visible_to_customer.is_(True),
+        ClaimNote.body.like("Claim rejected:%"),
     )
+    if through is not None:
+        stmt = stmt.where(ClaimNote.created_at <= through)
+    note = await db.scalar(stmt.order_by(ClaimNote.created_at.desc()).limit(1))
     if note is None:
         return None
     return note.body.removeprefix("Claim rejected:").strip() or None
 
 
 async def generate_claim_decision_letter(
-    db: AsyncSession, claim: Claim, *, decision: str, actor_id: uuid.UUID | None = None
+    db: AsyncSession,
+    claim: Claim,
+    *,
+    decision: str,
+    actor_id: uuid.UUID | None = None,
+    event_id: uuid.UUID | None = None,
 ) -> Document:
-    """Render and file an approval or rejection letter for a claim."""
-    data = await build_decision_letter_data(db, claim, decision=decision)
+    """Render outside the lock, then serialize filing on the claim row."""
+    event = await _decision_event(db, claim, decision, event_id, actor_id)
+    suffix = f"-{event.id}" if event else ""
+    file_name = f"decision-{claim.claim_number}-{decision}{suffix}.pdf"
+    data = await build_decision_letter_data(db, claim, decision=decision, event=event)
     content = await to_thread.run_sync(render_claim_decision_letter, data)
+
+    locked = await db.scalar(select(Claim.id).where(Claim.id == claim.id).with_for_update())
+    if locked is None:
+        raise ValueError("Claim disappeared before filing")
+    existing = await db.scalar(
+        select(Document).where(
+            Document.owner_type == DocumentOwnerType.claim,
+            Document.owner_id == claim.id,
+            Document.document_type == DocumentType.claim_decision_letter,
+            Document.file_name == file_name,
+        )
+    )
+    if existing is not None:
+        await db.commit()
+        return existing
+
+    # Storage writes the object first and commits the insert, releasing the lock.
     return await document_service.store_generated_document(
         db,
         owner_type=DocumentOwnerType.claim,
         owner_id=claim.id,
         document_type=DocumentType.claim_decision_letter,
-        file_name=f"decision-{claim.claim_number}-{decision}.pdf",
+        file_name=file_name,
         content=content,
         actor_id=actor_id,
         # Each decision is part of the claim's history, so letters accumulate:

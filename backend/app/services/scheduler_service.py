@@ -11,6 +11,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from itertools import batched
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,7 +29,7 @@ from app.models.enums import (
 )
 from app.models.notification import Notification
 from app.models.policy import Policy
-from app.services import billing, notification_service
+from app.services import billing, document_service, notification_service
 
 logger = logging.getLogger(__name__)
 
@@ -269,13 +270,25 @@ async def cleanup_storage(db: AsyncSession) -> CleanupResult:
             if (bucket.value, obj.key) not in known_keys
             and _is_older_than(obj.last_modified, orphan_cutoff)
         ]
-        if stale:
-            failed = await storage.remove_objects(bucket.value, stale)
-            removed = len(stale) - len(failed)
-            orphan_deleted += removed
-            logger.info(
-                "Removed %d orphaned object(s) from %s", removed, bucket.value
+        # Bound the number of transaction locks held during storage I/O.
+        for batch in batched(sorted(stale), 500):
+            for key in batch:
+                await document_service.lock_upload(db, bucket.value, key)
+            registered = await db.scalars(
+                select(Document.storage_key).where(
+                    Document.storage_bucket == bucket.value, Document.storage_key.in_(batch)
+                )
             )
+            known = set(registered)
+            orphans = [key for key in batch if key not in known]
+            if orphans:
+                failed = await storage.remove_objects(bucket.value, orphans)
+                removed = len(orphans) - len(failed)
+                orphan_deleted += removed
+                logger.info(
+                    "Removed %d orphaned object(s) from %s", removed, bucket.value
+                )
+            await db.commit()
 
     return CleanupResult(temp_deleted=temp_deleted, orphan_deleted=orphan_deleted)
 

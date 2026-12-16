@@ -162,7 +162,7 @@ def _list_stmt(
     stmt = (
         select(AuditLog, User.email, User.first_name, User.last_name)
         .outerjoin(User, User.id == AuditLog.actor_id)
-        .order_by(AuditLog.created_at.desc())
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
     )
     for condition in _filters(
         entity_type=entity_type,

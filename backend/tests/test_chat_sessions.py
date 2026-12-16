@@ -197,3 +197,18 @@ def test_human_persona_replies_by_intent(text: str, needle: str) -> None:
 def test_assistant_replies_by_intent(text: str, customer: bool, needle: str) -> None:
     reply = chat_service.ai_reply(text, context=None, authenticated=customer)
     assert needle in reply, chat_service.match_intent(text)
+
+
+async def test_handoff_order_and_lock() -> None:
+    from unittest.mock import AsyncMock
+
+    db = ChatDB()
+    session = await chat_service.start_session(db, context="landing", actor=None)
+    db.scalar = AsyncMock(wraps=db.scalar)
+    await chat_service.send_message(db, session.id, "live agent", None)
+    assert "FOR UPDATE" in str(db.scalar.await_args_list[0].args[0])
+    user, system, reply = session.messages[-3:]
+    assert user.created_at < system.created_at < reply.created_at
+    db.scalar.reset_mock()
+    await chat_service.escalate(db, session.id, None)
+    assert "FOR UPDATE" in str(db.scalar.await_args_list[0].args[0])

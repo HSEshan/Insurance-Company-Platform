@@ -186,7 +186,9 @@ async def list_notifications(
     rows = list(
         (
             await db.scalars(
-                stmt.order_by(Notification.created_at.desc()).limit(limit).offset(offset)
+                stmt.order_by(Notification.created_at.desc(), Notification.id.desc())
+                .limit(limit)
+                .offset(offset)
             )
         ).all()
     )

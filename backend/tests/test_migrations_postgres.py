@@ -454,3 +454,35 @@ def test_0009_downgrade_with_only_short_numbers_succeeds(db: ScratchDB) -> None:
     assert db.current() == PRE_0009
     assert db.endorsement_number_width() == 20
     assert db.endorsement_number(short_id) == SHORT_NUMBER
+
+
+def test_chat_refresh_after_commit(db: ScratchDB, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from app.core.config import settings
+    from app.services import chat_service
+
+    db.alembic("upgrade", "head")
+    monkeypatch.setattr(settings, "CHAT_WIDGET_ENABLED", True)
+
+    async def exercise() -> None:
+        engine = create_async_engine(db.sqlalchemy_url)
+        try:
+            async with AsyncSession(engine, expire_on_commit=False) as session:
+                chat = await chat_service.start_session(session, context="landing", actor=None)
+                updated, user, reply = await chat_service.send_message(
+                    session, chat.id, "hello", None
+                )
+                assert updated.messages == [chat.messages[0], user, reply]
+                human = await chat_service.escalate(session, chat.id, None)
+                assert len(human.messages) == 5
+                ai, user, reply = await chat_service.send_message(
+                    session, chat.id, "return to assistant", None
+                )
+                assert len(ai.messages) == 8
+                assert ai.messages[-3] is user and ai.messages[-1] is reply
+                assert user.created_at < ai.messages[-2].created_at < reply.created_at
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

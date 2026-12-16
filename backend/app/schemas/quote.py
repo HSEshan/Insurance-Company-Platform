@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import (
     AutoCoverageType,
@@ -144,6 +144,13 @@ class QuoteUpdate(BaseModel):
     home_details: HomeDetailsCreate | None = None
     life_rating: LifeRatingInput | None = None
     life_details: LifeDetailsCreate | None = None
+
+    @field_validator("effective_date")
+    @classmethod
+    def require_date(cls, value: date | None) -> date:
+        if value is None:
+            raise ValueError("Effective date cannot be null.")
+        return value
 
 
 class QuoteReject(BaseModel):

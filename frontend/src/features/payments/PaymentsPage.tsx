@@ -58,6 +58,7 @@ export function PaymentsPage() {
 
       <div className="flex flex-wrap gap-3">
         <Select
+          aria-label="Filter by type"
           value={type}
           onChange={(e) => {
             setType(e.target.value as PaymentType | "");
@@ -73,6 +74,7 @@ export function PaymentsPage() {
           ))}
         </Select>
         <Select
+          aria-label="Filter by status"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value as PaymentStatus | "");

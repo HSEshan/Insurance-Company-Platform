@@ -38,6 +38,7 @@ export function CustomersPage() {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input
             placeholder="Search by name or email"
+            aria-label="Search customers"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);

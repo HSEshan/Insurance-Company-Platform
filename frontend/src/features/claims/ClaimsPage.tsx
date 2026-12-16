@@ -58,6 +58,7 @@ export function ClaimsPage() {
       </div>
 
       <Select
+        aria-label="Filter by status"
         value={status}
         onChange={(e) => {
           setStatus(e.target.value as ClaimStatus | "");

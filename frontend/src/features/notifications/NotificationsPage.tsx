@@ -61,6 +61,7 @@ export function NotificationsPage() {
         <h2 className="text-2xl font-bold text-slate-800">Notifications</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Select
+            aria-label="Show notifications"
             value={unreadOnly ? "unread" : "all"}
             onChange={(e) => {
               setUnreadOnly(e.target.value === "unread");

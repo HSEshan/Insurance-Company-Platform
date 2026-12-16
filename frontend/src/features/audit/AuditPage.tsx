@@ -97,6 +97,7 @@ export function AuditPage() {
 
       <div className="flex flex-wrap gap-3">
         <Select
+          aria-label="Entity type"
           value={entityType}
           onChange={(e) => {
             setEntityType(e.target.value);
@@ -113,6 +114,7 @@ export function AuditPage() {
         </Select>
         <Input
           placeholder="Action prefix (e.g. claim.)"
+          aria-label="Action prefix"
           value={action}
           onChange={(e) => {
             setAction(e.target.value);

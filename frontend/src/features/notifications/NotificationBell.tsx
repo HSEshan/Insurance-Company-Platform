@@ -9,6 +9,7 @@ export function NotificationBell() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const bellRef = useRef<HTMLButtonElement>(null);
 
   const { data: unread = 0 } = useQuery({
     queryKey: ["notifications", "unread-count"],
@@ -51,14 +52,25 @@ export function NotificationBell() {
         setOpen(false);
       }
     }
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      bellRef.current?.focus();
+    }
     document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   return (
     <div className="relative" ref={panelRef}>
       <button
+        ref={bellRef}
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100"
         aria-label="Notifications"

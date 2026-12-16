@@ -225,6 +225,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
             <form className="flex gap-2" onSubmit={(e) => void sendMessage(e)}>
               <input
                 className="min-w-0 flex-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                aria-label="Message"
                 placeholder="Type a message…"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}

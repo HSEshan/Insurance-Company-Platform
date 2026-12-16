@@ -44,6 +44,7 @@ export function PoliciesPage() {
 
       <div className="flex flex-wrap gap-3">
         <Select
+          aria-label="Filter by status"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value as PolicyStatus | "");
@@ -68,6 +69,7 @@ export function PoliciesPage() {
           ))}
         </Select>
         <Select
+          aria-label="Filter by type"
           value={policyType}
           onChange={(e) => {
             setPolicyType(e.target.value as PolicyType | "");

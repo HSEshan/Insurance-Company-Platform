@@ -791,3 +791,25 @@ async def test_reset_replaces_the_password_and_kills_old_sessions(outbox: Outbox
             FakeRedis(),
         )
     assert exc.value.status_code == 401
+
+
+async def test_transfer_locks_both_staff_in_id_order() -> None:
+    admin = person(UserRole.super_admin)
+    source, target = person(UserRole.agent), person(UserRole.agent)
+    db = MemoryDB(admin, source, target, policy(source))
+    db.scalars = AsyncMock(wraps=db.scalars)
+    await staff_service.deactivate_staff(
+        db, admin, source.id, StaffDeactivate(reassign_agent_id=target.id)
+    )
+    stmt = db.scalars.await_args_list[0].args[0]
+    assert str(stmt).endswith(f"ORDER BY {User.__tablename__}.id FOR UPDATE")
+    assert stmt.get_execution_options()["populate_existing"]
+    assert {source.id, target.id} <= {u.id for u in db._select(stmt)}
+
+
+async def test_staff_pages_break_name_ties_by_id() -> None:
+    first = person(UserRole.agent, id=uuid.UUID(int=1))
+    second = person(UserRole.agent, id=uuid.UUID(int=2))
+    db = MemoryDB(second, first)
+    assert await staff_service.list_staff(db, page=1, per_page=1) == ([first], 2)
+    assert await staff_service.list_staff(db, page=2, per_page=1) == ([second], 2)

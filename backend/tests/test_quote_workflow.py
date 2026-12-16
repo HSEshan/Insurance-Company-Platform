@@ -772,3 +772,20 @@ async def test_since_declined_customer_gets_422_and_no_audit_row() -> None:
     assert exc.value.code == "CUSTOMER_DECLINED" and exc.value.status_code == 422
     assert quote.status == QuoteStatus.pending_review
     assert db.added_of(AuditLog) == []
+
+
+async def test_null_draft_date() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        QuoteUpdate(effective_date=None)
+
+
+@pytest.mark.parametrize("field", ["effective_date", "quoted_premium", "policy_details"])
+async def test_incomplete_submission(field: str) -> None:
+    quote = make_quote(QuoteStatus.draft)
+    setattr(quote, field, None)
+    with pytest.raises(AppError) as exc:
+        await quote_service.submit_quote(MemoryDB(quote), quote.id)
+    assert exc.value.code == "QUOTE_INCOMPLETE"
+    assert quote.status == QuoteStatus.draft

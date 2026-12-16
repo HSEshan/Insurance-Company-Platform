@@ -416,8 +416,10 @@ async def list_policies(
         count_stmt = count_stmt.where(Policy.policy_type == policy_type)
 
     total = await db.scalar(count_stmt) or 0
-    stmt = stmt.order_by(Policy.created_at.desc()).offset((page - 1) * per_page).limit(
-        per_page
+    stmt = (
+        stmt.order_by(Policy.created_at.desc(), Policy.id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
     )
     return list((await db.scalars(stmt)).all()), total
 

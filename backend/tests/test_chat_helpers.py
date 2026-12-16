@@ -56,3 +56,9 @@ def test_welcome_authenticated() -> None:
 def test_human_persona_in_escalation_banner() -> None:
     assert HUMAN_AGENT_DISPLAY in escalation_system_message()
     assert "Alex" in human_reply("hello", authenticated=False)
+
+
+def test_action_before_product_and_greeting() -> None:
+    assert match_intent("How do I file an auto claim?") == "claim"
+    assert match_intent("Hello, how do I pay my home premium?") == "billing"
+    assert match_intent("Hi, cancel my life policy") == "policy"

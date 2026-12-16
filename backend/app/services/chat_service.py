@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import select
@@ -48,32 +49,6 @@ _RETURN_TO_AI_PATTERNS = (
 # (intent_key, keyword regexes) — first match wins.
 _INTENT_MAP: list[tuple[str, tuple[str, ...]]] = [
     (
-        "greeting",
-        (r"\b(hi|hello|hey|good morning|good afternoon)\b",),
-    ),
-    (
-        "quote",
-        (
-            r"\bquote\b",
-            r"\bget (a |an )?quote\b",
-            r"\bpricing\b",
-            r"\bpremium\b",
-            r"\bhow much\b",
-        ),
-    ),
-    (
-        "coverage",
-        (
-            r"\bcoverage\b",
-            r"\bauto\b",
-            r"\bhome\b",
-            r"\blife\b",
-            r"\bproduct\b",
-            r"\blines? of business\b",
-            r"\bwhat do you (offer|insure)\b",
-        ),
-    ),
-    (
         "claim",
         (
             r"\bclaim\b",
@@ -92,6 +67,16 @@ _INTENT_MAP: list[tuple[str, tuple[str, ...]]] = [
             r"\binstallment\b",
             r"\bschedule\b",
             r"\binvoice\b",
+        ),
+    ),
+    (
+        "quote",
+        (
+            r"\bquote\b",
+            r"\bget (a |an )?quote\b",
+            r"\bpricing\b",
+            r"\bpremium\b",
+            r"\bhow much\b",
         ),
     ),
     (
@@ -115,6 +100,22 @@ _INTENT_MAP: list[tuple[str, tuple[str, ...]]] = [
             r"\bcancel\b",
             r"\breinstate\b",
         ),
+    ),
+    (
+        "coverage",
+        (
+            r"\bcoverage\b",
+            r"\bauto\b",
+            r"\bhome\b",
+            r"\blife\b",
+            r"\bproduct\b",
+            r"\blines? of business\b",
+            r"\bwhat do you (offer|insure)\b",
+        ),
+    ),
+    (
+        "greeting",
+        (r"\b(hi|hello|hey|good morning|good afternoon)\b",),
     ),
 ]
 
@@ -301,12 +302,18 @@ async def _get_session(
     db: AsyncSession,
     session_id: uuid.UUID,
     actor: User | None,
+    *,
+    for_update: bool = False,
 ) -> ChatSession:
-    session = await db.scalar(
+    stmt = (
         select(ChatSession)
         .where(ChatSession.id == session_id)
         .options(selectinload(ChatSession.messages))
+        .execution_options(populate_existing=True)
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    session = await db.scalar(stmt)
     if session is None:
         raise NotFoundError("Chat session not found.", code="CHAT_SESSION_NOT_FOUND")
 
@@ -316,7 +323,16 @@ async def _get_session(
                 "You do not have access to this chat session.",
                 code="CHAT_SESSION_FORBIDDEN",
             )
+    # Older messages can share the transaction timestamp.
+    session.messages.sort(key=lambda message: (message.created_at, message.id))
     return session
+
+
+def _next_timestamp(session: ChatSession) -> datetime:
+    now = datetime.now(UTC)
+    if session.messages:
+        return max(now, session.messages[-1].created_at + timedelta(microseconds=1))
+    return now
 
 
 async def start_session(
@@ -344,6 +360,7 @@ async def start_session(
     db.add(
         ChatMessage(
             session_id=session.id,
+            created_at=datetime.now(UTC),
             role=ChatMessageRole.assistant,
             body=welcome,
             sender_kind="ai",
@@ -370,16 +387,18 @@ async def escalate(
 ) -> ChatSession:
     ensure_chat_enabled()
     _assert_visitor_or_customer(actor)
-    session = await _get_session(db, session_id, actor)
+    session = await _get_session(db, session_id, actor, for_update=True)
 
     if session.mode == ChatSessionMode.human:
         return session
 
+    start = _next_timestamp(session)
     session.mode = ChatSessionMode.human
     session.agent_name = HUMAN_AGENT_DISPLAY
     db.add(
         ChatMessage(
             session_id=session.id,
+            created_at=start,
             role=ChatMessageRole.system,
             body=escalation_system_message(),
             sender_kind=None,
@@ -388,6 +407,7 @@ async def escalate(
     db.add(
         ChatMessage(
             session_id=session.id,
+            created_at=start + timedelta(microseconds=1),
             role=ChatMessageRole.assistant,
             body=(
                 f"Hi, this is {HUMAN_AGENT_NAME} with {HUMAN_AGENT_TITLE}. "
@@ -408,14 +428,16 @@ async def send_message(
 ) -> tuple[ChatSession, ChatMessage, ChatMessage]:
     ensure_chat_enabled()
     _assert_visitor_or_customer(actor)
-    session = await _get_session(db, session_id, actor)
+    session = await _get_session(db, session_id, actor, for_update=True)
 
     text = body.strip()
     if not text:
         raise AppError("Message cannot be empty.", code="CHAT_EMPTY_MESSAGE")
 
+    start = _next_timestamp(session)
     user_msg = ChatMessage(
         session_id=session.id,
+        created_at=start,
         role=ChatMessageRole.user,
         body=text,
         sender_kind=None,
@@ -432,6 +454,7 @@ async def send_message(
         db.add(
             ChatMessage(
                 session_id=session.id,
+                created_at=start + timedelta(microseconds=1),
                 role=ChatMessageRole.system,
                 body=escalation_system_message(),
                 sender_kind=None,
@@ -448,6 +471,7 @@ async def send_message(
         db.add(
             ChatMessage(
                 session_id=session.id,
+                created_at=start + timedelta(microseconds=1),
                 role=ChatMessageRole.system,
                 body=return_to_ai_system_message(),
                 sender_kind=None,
@@ -469,6 +493,7 @@ async def send_message(
 
     reply = ChatMessage(
         session_id=session.id,
+        created_at=start + timedelta(microseconds=2),
         role=ChatMessageRole.assistant,
         body=reply_body,
         sender_kind=sender_kind,

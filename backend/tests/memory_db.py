@@ -61,6 +61,8 @@ def _matches(row: object, clause: Any) -> bool:
     if clause is None:
         return True
     if isinstance(clause, BooleanClauseList):
+        if clause.operator is operators.or_:
+            return any(_matches(row, c) for c in clause.clauses)
         if clause.operator is not operators.and_:
             raise NotImplementedError("Only AND-joined WHERE clauses are supported.")
         return all(_matches(row, c) for c in clause.clauses)

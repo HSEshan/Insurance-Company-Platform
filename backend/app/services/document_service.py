@@ -169,6 +169,12 @@ async def presign_upload(
     )
 
 
+async def lock_upload(db: AsyncSession, bucket: str, key: str) -> None:
+    # An unregistered upload has no document row to lock yet.
+    lock_id = func.hashtextextended(f"{bucket}/{key}", 0)
+    await db.execute(select(func.pg_advisory_xact_lock(lock_id)))
+
+
 async def record_document(
     db: AsyncSession, actor: User, payload: DocumentCreate
 ) -> Document:
@@ -196,6 +202,7 @@ async def record_document(
     validate_mime_type(payload.mime_type)
 
     # Trust the object store over the client for existence and size.
+    await lock_upload(db, expected_bucket, payload.storage_key)
     size = await storage.object_size(expected_bucket, payload.storage_key)
     if size is None:
         raise AppError(
@@ -385,7 +392,7 @@ async def list_customer_documents(
     stmt = (
         select(Document)
         .where(condition)
-        .order_by(Document.created_at.desc())
+        .order_by(Document.created_at.desc(), Document.id.desc())
         .offset((page - 1) * per_page)
         .limit(per_page)
     )

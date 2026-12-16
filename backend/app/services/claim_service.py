@@ -242,8 +242,10 @@ async def list_claims(
         count_stmt = count_stmt.where(Claim.claim_type == claim_type)
 
     total = await db.scalar(count_stmt) or 0
-    stmt = stmt.order_by(Claim.created_at.desc()).offset((page - 1) * per_page).limit(
-        per_page
+    stmt = (
+        stmt.order_by(Claim.created_at.desc(), Claim.id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
     )
     return list((await db.scalars(stmt)).all()), total
 

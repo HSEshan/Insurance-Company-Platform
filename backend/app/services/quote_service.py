@@ -224,8 +224,10 @@ async def list_quotes(
         count_stmt = count_stmt.where(Quote.policy_type == policy_type)
 
     total = await db.scalar(count_stmt) or 0
-    stmt = stmt.order_by(Quote.created_at.desc()).offset((page - 1) * per_page).limit(
-        per_page
+    stmt = (
+        stmt.order_by(Quote.created_at.desc(), Quote.id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
     )
     rows = list((await db.scalars(stmt)).all())
     return rows, total
@@ -321,6 +323,16 @@ async def submit_quote(
         raise AppError(
             "Declined quotes cannot be submitted for underwriting.",
             code="QUOTE_DECLINED",
+            status_code=422,
+        )
+    if (
+        quote.effective_date is None
+        or quote.quoted_premium is None
+        or not quote.policy_details
+    ):
+        raise AppError(
+            "Quote requires an effective date, premium and policy details.",
+            code="QUOTE_INCOMPLETE",
             status_code=422,
         )
     old_status = quote.status.value

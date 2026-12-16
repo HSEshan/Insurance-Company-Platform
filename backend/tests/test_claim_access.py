@@ -55,6 +55,9 @@ class FakeSession:
         self.added: list[object] = []
         self.commits = 0
 
+    async def execute(self, statement: object) -> None:
+        assert "pg_advisory_xact_lock" in str(statement)
+
     async def scalar(self, _statement: object) -> object:
         return self.rows.pop(0) if len(self.rows) > 1 else self.rows[0]
 

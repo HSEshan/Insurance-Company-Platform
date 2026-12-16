@@ -10,7 +10,7 @@ import secrets
 import string
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -85,7 +85,7 @@ async def list_staff(
     total = int(await db.scalar(count_stmt) or 0)
     rows = (
         await db.scalars(
-            stmt.order_by(User.last_name.asc(), User.first_name.asc())
+            stmt.order_by(User.last_name.asc(), User.first_name.asc(), User.id)
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -323,12 +323,34 @@ async def create_staff(
     )
 
 
+async def _lock_staff_change(
+    db: AsyncSession, user_id: uuid.UUID, payload: StaffUpdate | StaffDeactivate
+) -> None:
+    ids = {user_id, payload.reassign_agent_id, payload.reassign_adjuster_id}
+    ids.discard(None)
+    # Include the last-admin check's locks in the same acquisition order.
+    await db.scalars(
+        select(User)
+        .where(
+            or_(
+                User.id.in_(ids),
+                and_(User.role == UserRole.super_admin, User.is_active.is_(True)),
+            )
+        )
+        .order_by(User.id)
+        # key_share: FOR UPDATE would block audit rows that name these users.
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def update_staff(
     db: AsyncSession, actor: User, user_id: uuid.UUID, payload: StaffUpdate
 ) -> User:
     if actor.role != UserRole.super_admin:
         raise ForbiddenError("Only a Super Admin can update staff accounts.")
 
+    await _lock_staff_change(db, user_id, payload)
     user = await get_staff_user(db, user_id)
     if user.id == actor.id and payload.role is not None and payload.role != user.role:
         raise ForbiddenError("You cannot change your own role.")
@@ -420,6 +442,7 @@ async def deactivate_staff(
     if user_id == actor.id:
         raise ForbiddenError("You cannot deactivate your own account.")
 
+    await _lock_staff_change(db, user_id, payload)
     user = await get_staff_user(db, user_id)
     if not user.is_active:
         raise AppError(

@@ -331,7 +331,7 @@ async def list_payments(
 
     total = int(await db.scalar(count_stmt) or 0)
     rows = await db.execute(
-        stmt.order_by(Payment.created_at.desc()).limit(limit).offset(offset)
+        stmt.order_by(Payment.created_at.desc(), Payment.id.desc()).limit(limit).offset(offset)
     )
     return [_to_read(row) for row in rows], total
 

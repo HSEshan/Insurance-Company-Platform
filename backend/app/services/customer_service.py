@@ -129,8 +129,10 @@ async def list_customers(
         count_stmt = count_stmt.where(condition)
 
     total = await db.scalar(count_stmt) or 0
-    stmt = stmt.order_by(Customer.created_at.desc()).offset((page - 1) * per_page).limit(
-        per_page
+    stmt = (
+        stmt.order_by(Customer.created_at.desc(), Customer.id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
     )
     result = await db.scalars(stmt)
     return list(result.all()), total

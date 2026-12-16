@@ -349,6 +349,13 @@ class _DocDB:
     async def execute(self, _stmt):
         return _Rows(self.known)
 
+    async def scalars(self, stmt):
+        bucket = stmt.compile().params["storage_bucket_1"]
+        return [key for name, key in self.known if name == bucket]
+
+    async def commit(self) -> None:
+        pass
+
 
 class FakeStore:
     def __init__(self, objects: dict[str, list[StoredObject]]) -> None:
@@ -524,3 +531,19 @@ async def test_backdated_schedule_preserves_first_notice_and_zero_rows_are_paid(
     assert rows[-1].status == PremiumScheduleStatus.paid
     result = await scheduler_service.check_overdue_premiums(db, today=date.today())
     assert result.notifications == 1
+
+
+async def test_registration_during_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _DocDB([])
+    bucket = Bucket.policy_documents.value
+    store = FakeStore({bucket: [obj("late", timedelta(days=30))]})
+
+    async def listing(name: str) -> list[StoredObject]:
+        if name == bucket:
+            db.known.append((bucket, "late"))
+        return await store.list_objects(name)
+
+    monkeypatch.setattr(storage, "list_objects", listing)
+    monkeypatch.setattr(storage, "remove_objects", store.remove_objects)
+    await scheduler_service.cleanup_storage(db)  # type: ignore[arg-type]
+    assert not store.removed

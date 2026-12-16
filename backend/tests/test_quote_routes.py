@@ -171,6 +171,8 @@ def test_unknown_quote_is_404_envelope(client: TestClient, h: Harness) -> None:
 def test_agent_walks_a_quote_through_underwriting(client: TestClient, h: Harness) -> None:
     h.as_(UserRole.agent)
     quote = seed_quote(h, QuoteStatus.draft)
+    res = client.patch(f"{PREFIX}/{quote.id}", json={"effective_date": None})
+    assert res.status_code == 422
     res = client.patch(f"{PREFIX}/{quote.id}", json={"notes": "checked"})
     assert res.status_code == 200 and res.json()["data"]["notes"] == "checked"
     res = client.post(f"{PREFIX}/{quote.id}/submit")

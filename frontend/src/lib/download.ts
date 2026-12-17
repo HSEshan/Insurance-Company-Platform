@@ -11,7 +11,16 @@ export const REVOKE_DELAY_MS = 1000;
  */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
+  try {
+    downloadUrl(url, filename);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
+  }
+}
+
+export function downloadUrl(url: string, filename = ""): void {
   const anchor = document.createElement("a");
+  anchor.rel = "noopener";
   anchor.href = url;
   anchor.download = filename;
   anchor.style.display = "none";
@@ -20,6 +29,5 @@ export function saveBlob(blob: Blob, filename: string): void {
     anchor.click();
   } finally {
     anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
   }
 }

@@ -3,6 +3,7 @@ import axios from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage } from "../../lib/api";
 import { Alert, Button, Card, Field, Select } from "../../components/ui";
+import { downloadUrl } from "../../lib/download";
 import { useAuthStore } from "../../stores/authStore";
 import type {
   DocumentDownload,
@@ -166,7 +167,7 @@ export function DocumentsCard({
       const res = await api.get<Envelope<DocumentDownload>>(
         `/documents/${documentId}/download`,
       );
-      window.open(res.data.data!.download_url, "_blank", "noopener");
+      downloadUrl(res.data.data!.download_url);
     },
     onError: (err) => setError(getErrorMessage(err, "Could not open file.")),
   });

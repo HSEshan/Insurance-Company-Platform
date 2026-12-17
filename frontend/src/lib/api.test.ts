@@ -6,6 +6,19 @@ import { makeUser } from "../test/fixtures";
 import { API, server } from "../test/server";
 import { api, getErrorMessage, logoutSession } from "./api";
 
+it("shows only the first three validation fields and reasons", async () => {
+  const errors = ["phone", "first_name", "email", "password"].map((field) => ({
+    loc: ["body", field], msg: "Invalid format", input: "private",
+  }));
+  server.use(http.post(API + "/validate", () => HttpResponse.json({
+    success: false, error: {
+      code: "VALIDATION_ERROR", message: "Request validation failed.", details: { errors },
+    },
+  }, { status: 422 })));
+  const error = await api.post("/validate").catch((err) => err);
+  expect(getErrorMessage(error)).toBe("Phone: Invalid format; First name: Invalid format; Email: Invalid format");
+});
+
 function signIn(accessToken = "old-access", refreshToken = "old-refresh") {
   useAuthStore.getState().setAuth(makeUser(), accessToken, refreshToken);
 }

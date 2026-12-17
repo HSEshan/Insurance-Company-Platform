@@ -103,6 +103,13 @@ export function AppLayout() {
 
   return (
     <div className="flex min-h-screen">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-white focus:p-3"
+        onClick={() => document.getElementById("main")?.focus()}
+      >
+        Skip to content
+      </a>
       <aside className="flex w-64 flex-col bg-slate-900 text-slate-100">
         <div className="flex items-center gap-2 px-6 py-5 text-lg font-semibold">
           <ShieldCheck className="h-6 w-6 text-indigo-400" />
@@ -154,7 +161,7 @@ export function AppLayout() {
             </div>
           )}
         </header>
-        <main className="flex-1 overflow-y-auto p-8">
+        <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto p-8">
           {/* Keeps the shell on screen while a lazily loaded page arrives. */}
           <Suspense fallback={<PageFallback />}>
             <Outlet />

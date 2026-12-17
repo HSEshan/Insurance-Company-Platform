@@ -108,6 +108,22 @@ export function getErrorMessage(error: unknown, fallback = "Something went wrong
     const detail = (error.response?.data as Envelope<unknown> | undefined)?.error as
       | ApiErrorDetail
       | undefined;
+    if (error.response?.status === 422 && detail?.message === "Request validation failed.") {
+      const errors = detail.details?.errors;
+      const messages = new Map<string, string>();
+      if (Array.isArray(errors)) {
+        for (const issue of errors) {
+          // Validation entries also contain the submitted input.
+          const field = Array.isArray(issue?.loc) && issue.loc.length > 1 && issue.loc.at(-1);
+          if (typeof field !== "string" || !field || typeof issue.msg !== "string" || !issue.msg) continue;
+          if (messages.has(field)) continue;
+          const label = field[0].toUpperCase() + field.slice(1).replace(/_/g, " ");
+          messages.set(field, label + ": " + issue.msg);
+          if (messages.size === 3) break;
+        }
+      }
+      if (messages.size) return [...messages.values()].join("; ");
+    }
     if (detail?.message) {
       return detail.message;
     }

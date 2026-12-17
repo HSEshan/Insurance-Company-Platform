@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/react";
 import { http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { button, failure, field, ok, page } from "../../test/page";
 import { API, server } from "../../test/server";
 
@@ -13,11 +13,11 @@ const policy = {
   beneficiaries: [], premium_schedules: [], annual_premium: "500",
 };
 
-async function openPolicy(role: UserRole, status: string) {
+async function openPolicy(role: UserRole, status: string, payments = vi.fn(() => ok([]))) {
   server.use(
     http.get(endpoint, () => ok({ ...policy, status })),
     http.get(endpoint + "/endorsements", () => ok([])),
-    http.get(endpoint + "/payments", () => ok([])),
+    http.get(endpoint + "/payments", payments),
     http.get(API + "/documents", () => ok([])),
   );
   const user = page(<PolicyDetailPage />, role, "/policies/:id", "/policies/test");
@@ -26,6 +26,19 @@ async function openPolicy(role: UserRole, status: string) {
 }
 
 describe("PolicyDetailPage", () => {
+  it("skips payment history for adjusters", async () => {
+    const payments = vi.fn(() => ok([]));
+    await openPolicy("adjuster", "active", payments);
+    expect(screen.queryByText("Payment history")).toBeNull();
+    expect(payments).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Void|Record payment/ })).toBeNull();
+  });
+
+  it("loads payment history for customers", async () => {
+    await openPolicy("customer", "active");
+    expect(await screen.findByText("No payments recorded yet.")).toBeVisible();
+  });
+
   it("requires a reason and refreshes the cancelled policy", async () => {
     let body: unknown;
     server.use(http.post(endpoint + "/cancel", async ({ request }) => {

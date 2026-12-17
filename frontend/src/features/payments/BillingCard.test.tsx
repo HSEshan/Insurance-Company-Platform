@@ -30,8 +30,8 @@ function billing(role: UserRole) {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("BillingCard", () => {
-  it.each(["customer", "adjuster"] as const)("keeps payment history read-only for %s", async (role) => {
-    billing(role);
+  it("keeps payment history read-only for customers", async () => {
+    billing("customer");
     await screen.findByText("TEST-PAYMENT");
     expect(screen.queryByRole("button", { name: /Void|Record payment/ })).toBeNull();
   });

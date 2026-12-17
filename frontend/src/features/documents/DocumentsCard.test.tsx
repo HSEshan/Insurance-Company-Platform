@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { failure, field, ok, page } from "../../test/page";
 import { API, server } from "../../test/server";
 
@@ -13,6 +13,25 @@ const metadata = {
   file_name: "estimate.txt", mime_type: "text/plain", file_size_bytes: 3,
 };
 const slot = { storage_bucket: "bucket", storage_key: "object" };
+
+it("clicks and removes a download link after fetching the URL", async () => {
+  server.use(
+    http.get(docs, () => ok([{ ...metadata, id: "record", created_at: "2026-01-01" }])),
+    http.get(docs + "/record/download", () => ok({ download_url: storage })),
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    const user = page(<DocumentsCard ownerType="claim" ownerId="test" />, "customer");
+    await user.click(await screen.findByRole("button", { name: "Download" }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    const link = click.mock.contexts[0];
+    expect(link).toHaveAttribute("href", storage);
+    expect(link).toHaveAttribute("rel", "noopener");
+    expect(link).not.toBeInTheDocument();
+  } finally {
+    click.mockRestore();
+  }
+});
 
 async function openCard() {
   const user = page(<DocumentsCard ownerType="claim" ownerId="test" />, "customer");

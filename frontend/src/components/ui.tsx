@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -42,6 +43,15 @@ export function Button({
   );
 }
 
+const FieldError = createContext<string | undefined>(undefined);
+
+function useFieldError(id?: string) {
+  const invalid = useContext(FieldError);
+  if (invalid && invalid === id) {
+    return { "aria-invalid": true, "aria-describedby": id + "-error" };
+  }
+}
+
 interface FieldProps {
   label: string;
   htmlFor: string;
@@ -55,9 +65,11 @@ export function Field({ label, htmlFor, error, children }: FieldProps) {
       <label htmlFor={htmlFor} className="text-sm font-medium text-slate-700">
         {label}
       </label>
-      {children}
+      <FieldError.Provider value={error ? htmlFor : undefined}>
+        {children}
+      </FieldError.Provider>
       {error && (
-        <span role="alert" className="text-xs text-red-600">
+        <span id={htmlFor + "-error"} role="alert" className="text-xs text-red-600">
           {error}
         </span>
       )}
@@ -69,6 +81,7 @@ export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
       {...props}
+      {...useFieldError(props.id)}
       className={`rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${props.className ?? ""}`}
     />
   );
@@ -78,6 +91,7 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
       {...props}
+      {...useFieldError(props.id)}
       className={`rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 ${props.className ?? ""}`}
     />
   );

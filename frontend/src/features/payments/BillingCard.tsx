@@ -61,11 +61,12 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
 
   const canRecord =
     role === "agent" || role === "manager" || role === "super_admin";
+  const canViewPayments = canRecord || role === "customer";
   const canVoid = role === "manager" || role === "super_admin";
 
   const { data: payments } = useQuery({
     queryKey: ["policy-payments", policyId],
-    enabled: !!policyId,
+    enabled: canViewPayments && !!policyId,
     queryFn: async () => {
       const res = await api.get<Envelope<Payment[]>>(
         `/policies/${policyId}/payments`,
@@ -268,74 +269,76 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
         )}
       </Card>
 
-      <Card className="space-y-4">
-        <h3 className="text-sm font-semibold text-slate-800">Payment history</h3>
-        {payments && payments.length === 0 && (
-          <p className="text-sm text-slate-500">No payments recorded yet.</p>
-        )}
-        {payments && payments.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs uppercase text-slate-500">
-                <tr className="border-b border-slate-200">
-                  <th className="py-2 pr-3 font-medium">Date</th>
-                  <th className="py-2 pr-3 font-medium">Amount</th>
-                  <th className="py-2 pr-3 font-medium">Method</th>
-                  <th className="py-2 pr-3 font-medium">Reference</th>
-                  <th className="py-2 pr-3 font-medium">Status</th>
-                  <th className="py-2 font-medium" />
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-slate-100 last:border-0"
-                  >
-                    <td className="py-2 pr-3 text-slate-700">
-                      {new Date(p.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="py-2 pr-3 text-slate-800">
-                      {formatMoney(p.amount)}
-                    </td>
-                    <td className="py-2 pr-3 text-slate-600">
-                      {p.method ? METHOD_LABELS[p.method] : "—"}
-                    </td>
-                    <td className="py-2 pr-3 font-mono text-xs text-slate-500">
-                      {p.reference_number ?? "—"}
-                    </td>
-                    <td className="py-2 pr-3">
-                      <Badge value={p.status} />
-                    </td>
-                    <td className="py-2 text-right whitespace-nowrap">
-                      <ReceiptButton payment={p} onError={setError} />
-                      {canVoid && p.status === "completed" && (
-                        <Button
-                          variant="ghost"
-                          className="px-2 py-1 text-xs text-red-600 hover:bg-red-50"
-                          loading={
-                            voidPayment.isPending && voidingId === p.id
-                          }
-                          onClick={() => {
-                            const reason = window.prompt(
-                              "Reason for voiding this payment?",
-                            );
-                            if (!reason) return;
-                            setVoidingId(p.id);
-                            voidPayment.mutate({ id: p.id, reason });
-                          }}
-                        >
-                          Void
-                        </Button>
-                      )}
-                    </td>
+      {canViewPayments && (
+        <Card className="space-y-4">
+          <h3 className="text-sm font-semibold text-slate-800">Payment history</h3>
+          {payments && payments.length === 0 && (
+            <p className="text-sm text-slate-500">No payments recorded yet.</p>
+          )}
+          {payments && payments.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs uppercase text-slate-500">
+                  <tr className="border-b border-slate-200">
+                    <th className="py-2 pr-3 font-medium">Date</th>
+                    <th className="py-2 pr-3 font-medium">Amount</th>
+                    <th className="py-2 pr-3 font-medium">Method</th>
+                    <th className="py-2 pr-3 font-medium">Reference</th>
+                    <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 font-medium" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+                </thead>
+                <tbody>
+                  {payments.map((p) => (
+                    <tr
+                      key={p.id}
+                      className="border-b border-slate-100 last:border-0"
+                    >
+                      <td className="py-2 pr-3 text-slate-700">
+                        {new Date(p.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="py-2 pr-3 text-slate-800">
+                        {formatMoney(p.amount)}
+                      </td>
+                      <td className="py-2 pr-3 text-slate-600">
+                        {p.method ? METHOD_LABELS[p.method] : "—"}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-xs text-slate-500">
+                        {p.reference_number ?? "—"}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <Badge value={p.status} />
+                      </td>
+                      <td className="py-2 text-right whitespace-nowrap">
+                        <ReceiptButton payment={p} onError={setError} />
+                        {canVoid && p.status === "completed" && (
+                          <Button
+                            variant="ghost"
+                            className="px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                            loading={
+                              voidPayment.isPending && voidingId === p.id
+                            }
+                            onClick={() => {
+                              const reason = window.prompt(
+                                "Reason for voiding this payment?",
+                              );
+                              if (!reason) return;
+                              setVoidingId(p.id);
+                              voidPayment.mutate({ id: p.id, reason });
+                            }}
+                          >
+                            Void
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
     </>
   );
 }

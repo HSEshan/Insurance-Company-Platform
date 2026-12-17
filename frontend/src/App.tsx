@@ -1,5 +1,5 @@
-import { Suspense } from "react";
-import { Route, Routes } from "react-router-dom";
+import { Suspense, useEffect } from "react";
+import { matchPath, Route, Routes, useLocation } from "react-router-dom";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AppLayout } from "./components/layout/AppLayout";
 import { LoginPage } from "./features/auth/LoginPage";
@@ -31,7 +31,44 @@ const NotificationsPage = lazyPage(() => import("./features/notifications/Notifi
 const AuditPage = lazyPage(() => import("./features/audit/AuditPage"), "AuditPage");
 const ReportsPage = lazyPage(() => import("./features/reports/ReportsPage"), "ReportsPage");
 
+const pageTitles: Record<string, string> = {
+  "/": "Home",
+  "/login": "Sign in",
+  "/register": "Register",
+  "/forgot-password": "Forgot password",
+  "/reset-password": "Reset password",
+  "/change-password": "Change password",
+  "/admin": "Users",
+  "/admin/users": "Users",
+  "/dashboard": "Dashboard",
+  "/profile": "Profile",
+  "/security": "Security",
+  "/notifications": "Notifications",
+  "/customers": "Customers",
+  "/quotes": "Quotes",
+  "/quotes/new": "New quote",
+  "/quotes/:id": "Quote details",
+  "/policies": "Policies",
+  "/policies/:id": "Policy details",
+  "/claims": "Claims",
+  "/claims/new": "Submit claim",
+  "/claims/:id": "Claim details",
+  "/payments": "Payments",
+  "/audit": "Audit",
+  "/reports": "Reports",
+};
+
+function usePageTitle() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const path = Object.keys(pageTitles).find((pattern) => matchPath(pattern, pathname));
+    const title = path ? pageTitles[path] : "Page not found";
+    document.title = title + " | Insurance Management Platform";
+  }, [pathname]);
+}
+
 export default function App() {
+  usePageTitle();
   return (
     <Suspense fallback={<PageFallback />}>
       <Routes>
@@ -86,6 +123,8 @@ export default function App() {
           }
         >
           <Route element={<AppLayout />}>
+            <Route path="/quotes" element={<QuotesPage />} />
+            <Route path="/quotes/:id" element={<QuoteDetailPage />} />
             <Route path="/payments" element={<PaymentsPage />} />
           </Route>
         </Route>
@@ -96,8 +135,6 @@ export default function App() {
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/security" element={<SecurityPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/quotes" element={<QuotesPage />} />
-            <Route path="/quotes/:id" element={<QuoteDetailPage />} />
             <Route path="/policies" element={<PoliciesPage />} />
             <Route path="/policies/:id" element={<PolicyDetailPage />} />
             <Route path="/claims" element={<ClaimsPage />} />

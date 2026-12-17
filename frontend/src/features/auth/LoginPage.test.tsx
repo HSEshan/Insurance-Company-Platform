@@ -39,6 +39,9 @@ describe("LoginPage", () => {
     await user.click(button("Sign in"));
     expect(await screen.findByText("Password is required.")).toBeVisible();
     expect(screen.getByText("Enter a valid email address.")).toBeVisible();
+    expect(field("Email")).toHaveAttribute("aria-invalid", "true");
+    expect(field("Email")).toHaveAccessibleDescription("Enter a valid email address.");
+    expect(field("Password")).toHaveAccessibleDescription("Password is required.");
   });
 
   it.each([false, true])("stores the session and routes with must_reset_password=%s", async (reset) => {

@@ -29,7 +29,7 @@ from app.models.enums import (
 )
 from app.models.notification import Notification
 from app.models.policy import Policy
-from app.services import billing, document_service, notification_service
+from app.services import audit_service, billing, document_service, notification_service
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +209,14 @@ async def _lapse_policies_past_grace(
             f"unpaid for {settings.PREMIUM_LAPSE_DAYS}+ days."
         )
         policy.cancelled_at = datetime.now(UTC)
+        await audit_service.record(
+            db,
+            action="policy.status_changed",
+            entity_type="policy",
+            entity_id=policy.id,
+            old_value={"status": PolicyStatus.active.value},
+            new_value={"status": policy.status.value, "reason": policy.cancellation_reason},
+        )
         emails.extend(await _notify_policy_lapsed(db, policy))
         lapsed += 1
         logger.info("Lapsed policy %s for non-payment", policy.policy_number)

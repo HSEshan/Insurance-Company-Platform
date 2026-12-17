@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from xml.sax.saxutils import escape
 
 from reportlab.platypus import Flowable, Paragraph
 
@@ -52,7 +53,7 @@ def _rejection_body(data: DecisionLetterData) -> list[str]:
         f"We have completed our review of claim {data.claim_number} under policy "
         f"{data.policy_number}. After careful consideration, we are unable to "
         f"approve this claim.",
-        f"<b>Reason for this decision:</b> {reason}",
+        f"<b>Reason for this decision:</b> {escape(reason)}",
         f"If you disagree with this determination, you may dispute it within "
         f"{APPEAL_WINDOW_DAYS} days of the date of this letter through your "
         f"online account. A claims manager will review the file independently, "
@@ -76,9 +77,9 @@ def render_claim_decision_letter(data: DecisionLetterData) -> bytes:
     ]
 
     insured_lines = [data.insured.name, *data.insured.address_lines]
-    story.append(Paragraph("<br/>".join(line for line in insured_lines if line), BODY))
+    story.append(Paragraph("<br/>".join(escape(line) for line in insured_lines if line), BODY))
     story.append(spacer(4))
-    story.append(Paragraph(f"Dear {data.insured.name},", BODY))
+    story.append(Paragraph(f"Dear {escape(data.insured.name)},", BODY))
 
     paragraphs = _approval_body(data) if approved else _rejection_body(data)
     story.extend(Paragraph(text, BODY) for text in paragraphs)
@@ -99,12 +100,8 @@ def render_claim_decision_letter(data: DecisionLetterData) -> bytes:
 
     story.append(spacer(14))
     story.append(Paragraph("Sincerely,", BODY))
-    story.append(
-        Paragraph(
-            f"{data.adjuster_name or 'Claims Department'}<br/>Claims Department",
-            BODY,
-        )
-    )
+    signature = f"{escape(data.adjuster_name)}<br/>" if data.adjuster_name else ""
+    story.append(Paragraph(f"{signature}Claims Department", BODY))
 
     story.append(spacer(12))
     story.append(

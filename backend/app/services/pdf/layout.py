@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
@@ -171,7 +172,7 @@ def column_table(
 ) -> Table:
     """Bordered table with a tinted header row, for schedules and coverages."""
     data = [[Paragraph(f"<b>{h}</b>", SMALL) for h in headers]]
-    data.extend([[Paragraph(str(cell), BODY) for cell in row] for row in rows])
+    data.extend([[Paragraph(escape(str(cell)), BODY) for cell in row] for row in rows])
 
     width = _CONTENT_WIDTH / len(headers)
     table = Table(data, colWidths=[width] * len(headers), hAlign="LEFT", repeatRows=1)

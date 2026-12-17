@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from xml.sax.saxutils import escape
 
 from reportlab.platypus import Flowable, Paragraph
 
@@ -45,7 +46,7 @@ def render_policy_declaration(data: DeclarationData) -> bytes:
 
     story.append(Paragraph("Named Insured", HEADING))
     insured_lines = [data.insured.name, *data.insured.address_lines]
-    story.append(Paragraph("<br/>".join(line for line in insured_lines if line), BODY))
+    story.append(Paragraph("<br/>".join(escape(line) for line in insured_lines if line), BODY))
 
     story.append(Paragraph("Policy Period &amp; Premium", HEADING))
     story.append(

@@ -16,6 +16,7 @@ import pytest
 from app.core import storage
 from app.core.config import settings
 from app.core.storage import Bucket, StoredObject
+from app.models.audit import AuditLog
 from app.models.billing import PremiumSchedule
 from app.models.customer import Customer
 from app.models.enums import (
@@ -226,6 +227,13 @@ async def test_policy_lapses_once_the_grace_window_has_passed(ledger: Ledger) ->
     assert lapse.user_id == cust.user_id and lapse.related_entity_id == pol.id
     assert "30 days" in lapse.body
     assert lapse.id in ledger.queued and ledger.commits_at_queue == [1]
+
+    await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    [entry] = db.added_of(AuditLog)
+    assert entry.action == "policy.status_changed"
+    assert entry.entity_type == "policy" and entry.entity_id == pol.id
+    assert entry.old_value == {"status": "active"}
+    assert entry.new_value == {"status": "lapsed", "reason": pol.cancellation_reason}
 
 
 async def test_one_day_inside_the_grace_window_does_not_lapse() -> None:

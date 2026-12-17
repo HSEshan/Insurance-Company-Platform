@@ -81,6 +81,34 @@ def test_declaration_produces_a_valid_pdf() -> None:
     assert len(pdf) > 1000
 
 
+def test_declaration_preserves_literal_brackets() -> None:
+    data = sample_declaration(
+        insured=PartyDetails(name="Dana <D> Whitfield"),
+        coverages=[("Vehicle", "Model <X>")],
+    )
+    text = extract_text(render_policy_declaration(data))
+    assert "Dana <D> Whitfield" in text
+    assert "Model <X>" in text
+
+
+def test_letter_preserves_literal_brackets() -> None:
+    data = sample_letter(
+        decision="rejected",
+        reason="Missing field <VIN>",
+        insured=PartyDetails(name="Dana <D> Whitfield"),
+        adjuster_name="Alex <A> Smith",
+    )
+    text = extract_text(render_claim_decision_letter(data))
+    assert "Missing field <VIN>" in text
+    assert "Dear Dana <D> Whitfield," in text
+    assert "Alex <A> Smith" in text
+
+
+def test_letter_without_adjuster_has_one_department_signature() -> None:
+    text = extract_text(render_claim_decision_letter(sample_letter(adjuster_name=None)))
+    assert text.count("Claims Department") == 1
+
+
 def test_declaration_includes_policy_and_insured_details() -> None:
     text = extract_text(render_policy_declaration(sample_declaration()))
 

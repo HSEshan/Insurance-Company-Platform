@@ -1,7 +1,8 @@
+import { useIdempotentPost } from "../../lib/useIdempotentPost";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getErrorMessage, listAll } from "../../lib/api";
+import { getErrorMessage, listAll } from "../../lib/api";
 import {
   Alert,
   Button,
@@ -28,6 +29,7 @@ const TYPES_BY_POLICY: Record<PolicyType, ClaimType[]> = {
 export function ClaimSubmitPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const post = useIdempotentPost();
   const role = useAuthStore((s) => s.user?.role);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -63,7 +65,7 @@ export function ClaimSubmitPage() {
     }
     setSubmitting(true);
     try {
-      const res = await api.post<Envelope<Claim>>("/claims", {
+      const res = await post<Envelope<Claim>>("/claims", {
         policy_id: policyId,
         claim_type: claimType,
         incident_date: incidentDate,

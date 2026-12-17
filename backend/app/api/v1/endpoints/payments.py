@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import MANAGER_AND_UP, get_current_user, require_roles
+from app.api.idempotency import CreateSubmission
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.core.storage import content_disposition
@@ -59,9 +60,14 @@ async def record_payment(
     payload: PaymentCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    submission: CreateSubmission = None,
 ) -> dict:
     """Post a premium payment against one installment."""
+    if submission and submission.replay_id:
+        return await get_payment(submission.replay_id, current_user, db)
     payment = await payment_service.record_premium_payment(db, current_user, payload)
+    if submission:
+        submission.created_id = payment.id
     return ok(await payment_service.get_payment_read(db, payment.id, current_user))
 
 

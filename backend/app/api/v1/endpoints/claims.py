@@ -14,6 +14,7 @@ from app.api.deps import (
     get_current_user,
     require_roles,
 )
+from app.api.idempotency import CreateSubmission
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import ClaimStatus, ClaimType, DocumentOwnerType, UserRole
@@ -112,8 +113,13 @@ async def submit_claim(
     payload: ClaimCreate,
     current_user: User = Depends(require_roles(*_SUBMITTERS)),
     db: AsyncSession = Depends(get_db),
+    submission: CreateSubmission = None,
 ) -> dict:
+    if submission and submission.replay_id:
+        return await get_claim(submission.replay_id, current_user, db)
     claim = await claim_service.submit_claim(db, current_user, payload)
+    if submission:
+        submission.created_id = claim.id
     # The response carries the provisional synchronous score; the worker adds
     # the audit-log signals. If Redis is down the re-score runs as a tracked
     # background task on this loop (own session, row lock), not awaited here.

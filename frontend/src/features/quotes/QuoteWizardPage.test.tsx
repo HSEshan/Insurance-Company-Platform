@@ -28,6 +28,7 @@ async function submitted(
 ): Promise<Record<string, unknown>> {
   let body: Record<string, unknown> = {};
   server.use(http.post(API + "/quotes", async ({ request }) => {
+    expect(request.headers.get("Idempotency-Key")).toMatch(/^[\w-]{36}$/);
     body = (await request.json()) as Record<string, unknown>;
     return ok({ id: "new-id" });
   }));
@@ -45,6 +46,7 @@ describe("QuoteWizardPage", () => {
   it("keeps staff on the first step until a customer and a date are chosen", async () => {
     const bodies: unknown[] = [];
     server.use(http.post(API + "/quotes", async ({ request }) => {
+      expect(request.headers.get("Idempotency-Key")).toMatch(/^[\w-]{36}$/);
       bodies.push(await request.json());
       return ok({ id: "new-id" });
     }));
@@ -107,6 +109,7 @@ describe("QuoteWizardPage", () => {
   }) => {
     let body: unknown;
     server.use(http.post(API + "/quotes", async ({ request }) => {
+      expect(request.headers.get("Idempotency-Key")).toMatch(/^[\w-]{36}$/);
       body = await request.json();
       return ok({ id: "new-id" });
     }));

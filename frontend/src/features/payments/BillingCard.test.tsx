@@ -40,6 +40,7 @@ describe("BillingCard", () => {
     let body: unknown;
     const user = billing("agent");
     server.use(http.post(API + "/payments", async ({ request }) => {
+      expect(request.headers.get("Idempotency-Key")).toMatch(/^[\w-]{36}$/);
       body = await request.json();
       server.use(http.get(history, () => ok([{ ...payment, reference_number: "NEW" }])));
       return ok({});
@@ -57,6 +58,7 @@ describe("BillingCard", () => {
   it.each(["check", "wire"])("requires a reference for %s and retains refused payments", async (method) => {
     const bodies: unknown[] = [];
     server.use(http.post(API + "/payments", async ({ request }) => {
+      expect(request.headers.get("Idempotency-Key")).toMatch(/^[\w-]{36}$/);
       bodies.push(await request.json());
       return failure("Duplicate reference");
     }));

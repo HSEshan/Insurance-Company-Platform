@@ -47,6 +47,7 @@ describe("ClaimSubmitPage", () => {
   it.each([true, false])("posts claim with optional fields filled=%s", async (filled) => {
     let body: unknown;
     server.use(http.post(API + "/claims", async ({ request }) => {
+      expect(request.headers.get("Idempotency-Key")).toMatch(/^[\w-]{36}$/);
       body = await request.json();
       return ok({ id: "new-id" });
     }));

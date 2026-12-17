@@ -1,7 +1,8 @@
+import { useIdempotentPost } from "../../lib/useIdempotentPost";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getErrorMessage, listAll } from "../../lib/api";
+import { getErrorMessage, listAll } from "../../lib/api";
 import {
   Alert,
   Button,
@@ -119,6 +120,7 @@ const defaultLifeDetails = {
 export function QuoteWizardPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const post = useIdempotentPost();
   const role = useAuthStore((s) => s.user?.role);
   const isStaff = role === "agent" || role === "manager" || role === "super_admin";
 
@@ -233,7 +235,7 @@ export function QuoteWizardPage() {
         body.life_details = lifePolicy;
       }
 
-      const res = await api.post<Envelope<Quote>>("/quotes", body);
+      const res = await post<Envelope<Quote>>("/quotes", body);
       const quote = res.data.data;
       if (!quote) throw new Error("No quote returned");
       await qc.invalidateQueries({ queryKey: ["quotes"] });

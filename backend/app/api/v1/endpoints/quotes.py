@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AGENT_AND_UP, get_current_user, require_roles
+from app.api.idempotency import CreateSubmission
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import PaymentFrequency, PolicyType, QuoteStatus, UserRole
@@ -139,8 +140,13 @@ async def create_quote(
     payload: QuoteCreate,
     current_user: User = Depends(require_roles(*_QUOTERS)),
     db: AsyncSession = Depends(get_db),
+    submission: CreateSubmission = None,
 ) -> dict:
+    if submission and submission.replay_id:
+        return await get_quote(submission.replay_id, current_user, db)
     quote = await quote_service.create_quote(db, current_user, payload)
+    if submission:
+        submission.created_id = quote.id
     return ok(quote_service.to_read(quote))
 
 

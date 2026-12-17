@@ -1,3 +1,4 @@
+import { useIdempotentPost } from "../../lib/useIdempotentPost";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage } from "../../lib/api";
@@ -52,6 +53,7 @@ interface BillingCardProps {
 export function BillingCard({ policyId, schedules }: BillingCardProps) {
   const role = useAuthStore((s) => s.user?.role);
   const qc = useQueryClient();
+  const post = useIdempotentPost();
   const [error, setError] = useState<string | null>(null);
   const [openInstallment, setOpenInstallment] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
@@ -86,7 +88,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
   const record = useMutation({
     mutationFn: async (scheduleId: string) => {
       setError(null);
-      await api.post("/payments", {
+      await post("/payments", {
         schedule_id: scheduleId,
         amount,
         method,

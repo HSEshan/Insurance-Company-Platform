@@ -10,6 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import Select, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dates import business_today
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
 from app.models.billing import PremiumSchedule
 from app.models.claim import Claim
@@ -163,7 +164,7 @@ async def bind_quote(
             code="QUOTE_NOT_APPROVED",
             status_code=409,
         )
-    if quote.expiry_date and quote.expiry_date < date.today():
+    if quote.expiry_date and quote.expiry_date < business_today():
         quote.status = QuoteStatus.expired
         await db.commit()
         raise AppError("Quote has expired.", code="QUOTE_EXPIRED", status_code=409)
@@ -304,7 +305,7 @@ async def _create_premium_schedules(db: AsyncSession, policy: Policy) -> None:
         payment_frequency=policy.payment_frequency,
         effective_date=policy.effective_date,
     )
-    today = date.today()
+    today = business_today()
     for due_date, amount in rows:
         status = billing.resolve_schedule_status(
             amount_due=amount,
@@ -484,7 +485,7 @@ async def reinstate_policy(
         lapsed_at = policy.cancelled_at
         if lapsed_at.tzinfo is None:
             lapsed_at = lapsed_at.replace(tzinfo=UTC)
-        days_lapsed = (datetime.now(UTC).date() - lapsed_at.astimezone(UTC).date()).days
+        days_lapsed = (business_today() - lapsed_at.astimezone(UTC).date()).days
         if days_lapsed > REINSTATEMENT_WINDOW_DAYS:
             raise AppError(
                 f"Policy lapsed {days_lapsed} days ago; it can only be reinstated "

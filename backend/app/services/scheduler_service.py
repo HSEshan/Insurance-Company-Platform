@@ -14,10 +14,12 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError, DisconnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import storage
 from app.core.config import settings
+from app.core.dates import business_today
 from app.core.storage import Bucket
 from app.models.billing import PremiumSchedule
 from app.models.document import Document
@@ -47,6 +49,7 @@ class OverdueSweepResult:
     marked_overdue: int
     notifications: int
     lapsed_policies: int
+    failed: int = 0
 
 
 @dataclass(frozen=True)
@@ -59,7 +62,7 @@ async def check_overdue_premiums(
     db: AsyncSession, *, today: date | None = None
 ) -> OverdueSweepResult:
     """Mark past-due installments, notify customers, and lapse stale policies."""
-    today = today or date.today()
+    today = today or business_today()
     marked = 0
     notified = 0
     pending_emails: list[uuid.UUID] = []
@@ -87,36 +90,61 @@ async def check_overdue_premiums(
         ).all()
     )
 
+    failed = 0
+    blocked: set[uuid.UUID] = set()
     for schedule in schedules:
-        paid = await billing.paid_to_date(db, schedule.id)
-        new_status = billing.resolve_schedule_status(
-            amount_due=schedule.amount_due,
-            amount_paid=paid,
-            due_date=schedule.due_date,
-            today=today,
-            current=schedule.status,
-        )
-        if (
-            new_status == PremiumScheduleStatus.overdue
-            and schedule.status != PremiumScheduleStatus.overdue
-        ):
-            schedule.status = new_status
-            marked += 1
-            nid = await _notify_payment_overdue(db, schedule)
-            if nid is not None:
-                pending_emails.append(nid)
-                notified += 1
-        elif new_status != schedule.status:
-            schedule.status = new_status
+        # Rollback expires modified ORM attributes, including primary keys.
+        schedule_id, policy_id = schedule.id, schedule.policy_id
+        try:
+            async with db.begin_nested():
+                paid = await billing.paid_to_date(db, schedule_id)
+                new_status = billing.resolve_schedule_status(
+                    amount_due=schedule.amount_due,
+                    amount_paid=paid,
+                    due_date=schedule.due_date,
+                    today=today,
+                    current=schedule.status,
+                )
+                if new_status == schedule.status:
+                    continue
+                schedule.status = new_status
+                if new_status != PremiumScheduleStatus.overdue:
+                    continue
+                nid = await _notify_payment_overdue(db, schedule)
+        except Exception as exc:
+            if _disconnected(exc):
+                raise
+            logger.error(
+                "Overdue sweep failed for installment %s (%s)", schedule_id, type(exc).__name__
+            )
+            failed += 1
+            blocked.add(policy_id)
+            continue
 
-    lapsed, lapse_emails = await _lapse_policies_past_grace(db, today=today)
+        marked += 1
+        if nid is not None:
+            pending_emails.append(nid)
+            notified += 1
+
+    lapsed, lapse_emails, lapse_failed = await _lapse_policies_past_grace(
+        db, today=today, blocked=blocked
+    )
     pending_emails.extend(lapse_emails)
     await db.commit()
     # Email only after commit so the worker can load the rows.
     for notification_id in pending_emails:
         notification_service.queue_email(notification_id)
     return OverdueSweepResult(
-        marked_overdue=marked, notifications=notified, lapsed_policies=lapsed
+        marked_overdue=marked,
+        notifications=notified,
+        lapsed_policies=lapsed,
+        failed=failed + lapse_failed,
+    )
+
+
+def _disconnected(exc: Exception) -> bool:
+    return isinstance(exc, (ConnectionError, DisconnectionError)) or (
+        isinstance(exc, DBAPIError) and exc.connection_invalidated
     )
 
 
@@ -160,8 +188,8 @@ async def _notify_payment_overdue(
 
 
 async def _lapse_policies_past_grace(
-    db: AsyncSession, *, today: date
-) -> tuple[int, list[uuid.UUID]]:
+    db: AsyncSession, *, today: date, blocked: set[uuid.UUID]
+) -> tuple[int, list[uuid.UUID], int]:
     """Lapse active policies whose oldest unpaid installment is past the grace window."""
     cutoff = today - timedelta(days=settings.PREMIUM_LAPSE_DAYS)
     active = list(
@@ -175,52 +203,75 @@ async def _lapse_policies_past_grace(
     )
     lapsed = 0
     emails: list[uuid.UUID] = []
+    failed = 0
     for policy in active:
-        oldest_unpaid = await db.scalar(
-            select(PremiumSchedule)
-            .where(
-                PremiumSchedule.policy_id == policy.id,
-                PremiumSchedule.status.in_(list(_OPEN_INSTALLMENTS)),
-                PremiumSchedule.due_date <= cutoff,
+        policy_id = policy.id
+        if policy_id in blocked:
+            continue
+        try:
+            async with db.begin_nested():
+                pending = await _lapse_if_unpaid(db, policy, cutoff)
+        except Exception as exc:
+            if _disconnected(exc):
+                raise
+            logger.error(
+                "Lapse sweep failed for policy %s (%s)", policy_id, type(exc).__name__
             )
-            .order_by(PremiumSchedule.due_date.asc())
-            .limit(1)
-        )
-        if oldest_unpaid is None:
-            continue
-        # Confirm there is still a real balance — a status drift shouldn't lapse anyone.
-        paid = await billing.paid_to_date(db, oldest_unpaid.id)
-        if billing.outstanding_balance(oldest_unpaid.amount_due, paid) <= billing.ZERO:
+            failed += 1
             continue
 
-        # Cancelled, or lapsed by an overlapping sweep, since the list was read?
-        locked = await db.scalar(
-            select(Policy)
-            .where(Policy.id == policy.id, Policy.status == PolicyStatus.active)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if locked is None:
-            continue
+        if pending is not None:
+            emails.extend(pending)
+            lapsed += 1
+            logger.info("Lapsed policy %s for non-payment", policy_id)
+    return lapsed, emails, failed
 
-        policy.status = PolicyStatus.lapsed
-        policy.cancellation_reason = (
-            f"Non-payment: installment due {oldest_unpaid.due_date.isoformat()} "
-            f"unpaid for {settings.PREMIUM_LAPSE_DAYS}+ days."
+
+async def _lapse_if_unpaid(
+    db: AsyncSession, policy: Policy, cutoff: date
+) -> list[uuid.UUID] | None:
+    oldest_unpaid = await db.scalar(
+        select(PremiumSchedule)
+        .where(
+            PremiumSchedule.policy_id == policy.id,
+            PremiumSchedule.status.in_(list(_OPEN_INSTALLMENTS)),
+            PremiumSchedule.due_date <= cutoff,
         )
-        policy.cancelled_at = datetime.now(UTC)
-        await audit_service.record(
-            db,
-            action="policy.status_changed",
-            entity_type="policy",
-            entity_id=policy.id,
-            old_value={"status": PolicyStatus.active.value},
-            new_value={"status": policy.status.value, "reason": policy.cancellation_reason},
-        )
-        emails.extend(await _notify_policy_lapsed(db, policy))
-        lapsed += 1
-        logger.info("Lapsed policy %s for non-payment", policy.policy_number)
-    return lapsed, emails
+        .order_by(PremiumSchedule.due_date.asc())
+        .limit(1)
+    )
+    if oldest_unpaid is None:
+        return None
+    # Confirm there is still a real balance — a status drift shouldn't lapse anyone.
+    paid = await billing.paid_to_date(db, oldest_unpaid.id)
+    if billing.outstanding_balance(oldest_unpaid.amount_due, paid) <= billing.ZERO:
+        return None
+
+    # Cancelled, or lapsed by an overlapping sweep, since the list was read?
+    locked = await db.scalar(
+        select(Policy)
+        .where(Policy.id == policy.id, Policy.status == PolicyStatus.active)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        return None
+
+    policy.status = PolicyStatus.lapsed
+    policy.cancellation_reason = (
+        f"Non-payment: installment due {oldest_unpaid.due_date.isoformat()} "
+        f"unpaid for {settings.PREMIUM_LAPSE_DAYS}+ days."
+    )
+    policy.cancelled_at = datetime.now(UTC)
+    await audit_service.record(
+        db,
+        action="policy.status_changed",
+        entity_type="policy",
+        entity_id=policy.id,
+        old_value={"status": PolicyStatus.active.value},
+        new_value={"status": policy.status.value, "reason": policy.cancellation_reason},
+    )
+    return await _notify_policy_lapsed(db, policy)
 
 
 async def _notify_policy_lapsed(db: AsyncSession, policy: Policy) -> list[uuid.UUID]:

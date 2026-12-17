@@ -8,6 +8,7 @@ SQLite drops ``FOR UPDATE``, so these compile the statements for PostgreSQL.
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -150,10 +151,11 @@ async def test_lapse_rechecks_each_policy_under_a_lock(
         return MagicMock(all=lambda: [policy])
 
     db.scalars = active  # type: ignore[method-assign]
-    lapsed, emails = await scheduler_service._lapse_policies_past_grace(
-        db, today=scheduler_service.date.today()
+    db.begin_nested = nullcontext
+    lapsed, emails, failed = await scheduler_service._lapse_policies_past_grace(
+        db, today=scheduler_service.business_today(), blocked=set()
     )
-    assert (lapsed, emails) == (0, [])
+    assert (lapsed, emails, failed) == (0, [], 0)
     assert locked_table(db.statements[-1]) == "policies"
 
 

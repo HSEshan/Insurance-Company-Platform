@@ -87,6 +87,7 @@ from app.models.quote import Quote
 from app.models.user import User
 from app.services import (
     audit_service,
+    billing,
     claim_service,
     email_service,
     payment_service,
@@ -875,6 +876,35 @@ async def test_sweep_does_not_lapse_a_policy_being_cancelled(env: Env) -> None:
     stored = await env.get(Policy, policy.id)
     assert stored.status == PolicyStatus.cancelled
     assert stored.cancellation_reason == "Sold the car"
+
+
+async def test_sweep_survives_a_database_error_on_one_installment(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Postgres refuses every statement after an error, until the savepoint is undone."""
+    bad, good = await env.policy(), await env.policy()
+    failing = await env.installment(bad, days_late=40)
+    healthy = await env.installment(good, days_late=40)
+    real = billing.paid_to_date
+
+    async def paid_to_date(db: AsyncSession, schedule_id: uuid.UUID) -> Decimal:
+        if schedule_id == failing.id:
+            await db.execute(select(1 / func.length("")))
+        return await real(db, schedule_id)
+
+    monkeypatch.setattr(billing, "paid_to_date", paid_to_date)
+    result = await env.in_session(scheduler_service.check_overdue_premiums)
+
+    assert (result.marked_overdue, result.lapsed_policies, result.failed) == (1, 1, 1)
+    assert (await env.get(Policy, good.id)).status == PolicyStatus.lapsed
+    assert (await env.get(PremiumSchedule, healthy.id)).status == PremiumScheduleStatus.overdue
+    assert (await env.get(Policy, bad.id)).status == PolicyStatus.active
+    assert (await env.get(PremiumSchedule, failing.id)).status != PremiumScheduleStatus.overdue
+    assert await env.notified(NotificationType.policy_lapsed) == 1
+
+    monkeypatch.setattr(billing, "paid_to_date", real)
+    retry = await env.in_session(scheduler_service.check_overdue_premiums)
+    assert (retry.marked_overdue, retry.lapsed_policies, retry.failed) == (1, 1, 0)
 
 
 # --------------------------------------------------------------------------- #

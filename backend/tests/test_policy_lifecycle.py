@@ -384,8 +384,14 @@ async def test_only_approved_quotes_bind(status: QuoteStatus) -> None:
     assert quote.status == status
 
 
-async def test_an_expired_quote_is_marked_expired_and_refused() -> None:
-    quote = make_quote(expiry=date.today() - timedelta(days=1))
+async def test_an_expired_quote_is_marked_expired_and_refused(monkeypatch) -> None:
+    class LocalDate(date):
+        @classmethod
+        def today(cls):
+            return datetime.now(UTC).date() - timedelta(days=1)
+
+    monkeypatch.setattr(policy_service, "date", LocalDate, raising=False)
+    quote = make_quote(expiry=datetime.now(UTC).date() - timedelta(days=1))
     db = MemoryDB(quote)
     with pytest.raises(AppError) as exc:
         await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
@@ -396,7 +402,7 @@ async def test_an_expired_quote_is_marked_expired_and_refused() -> None:
 
 
 async def test_a_quote_expiring_today_still_binds() -> None:
-    quote = make_quote(expiry=date.today())
+    quote = make_quote(expiry=datetime.now(UTC).date())
     db = MemoryDB(quote)
     policy = await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
     assert policy.status == PolicyStatus.active
@@ -419,7 +425,7 @@ async def test_incomplete_quotes_do_not_bind(overrides: dict) -> None:
 async def test_bind_creates_an_active_policy_with_a_full_premium_schedule(
     notices: Notices,
 ) -> None:
-    effective = date.today() - timedelta(days=40)
+    effective = datetime.now(UTC).date() - timedelta(days=40)
     quote = make_quote(premium="1000.00", effective=effective)
     agent = make_user(UserRole.agent)
     db = MemoryDB(quote)
@@ -444,7 +450,7 @@ async def test_bind_creates_an_active_policy_with_a_full_premium_schedule(
     assert all(s.policy_id == policy.id for s in schedules)
     assert sum(s.amount_due for s in schedules) == Decimal("1000.00")
     assert schedules[-1].amount_due == Decimal("83.37")  # absorbs the rounding
-    today = date.today()
+    today = datetime.now(UTC).date()
     for s in schedules:
         expected = PremiumScheduleStatus.due if s.due_date <= today else (
             PremiumScheduleStatus.upcoming

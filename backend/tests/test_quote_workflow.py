@@ -558,7 +558,13 @@ async def test_submit_from_non_draft_is_an_invalid_transition(status: QuoteStatu
     assert quote.status == status
 
 
-async def test_expired_draft_cannot_be_submitted() -> None:
+async def test_expired_draft_cannot_be_submitted(monkeypatch) -> None:
+    class LocalDate(date):
+        @classmethod
+        def today(cls):
+            return datetime.now(UTC).date() - timedelta(days=1)
+
+    monkeypatch.setattr(quote_service, "date", LocalDate, raising=False)
     quote = make_quote(QuoteStatus.draft, expiry=TODAY - timedelta(days=1))
     with pytest.raises(AppError) as exc:
         await quote_service.submit_quote(MemoryDB(quote), quote.id)

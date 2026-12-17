@@ -52,15 +52,17 @@ async def _with_session(work: Callable[..., Awaitable[Any]], *args: Any, **kwarg
 def check_overdue_premiums() -> dict[str, int]:
     result = _run(lambda: _with_session(scheduler_service.check_overdue_premiums))
     logger.info(
-        "Overdue sweep: marked=%s notifications=%s lapsed=%s",
+        "Overdue sweep: marked=%s notifications=%s lapsed=%s failed=%s",
         result.marked_overdue,
         result.notifications,
         result.lapsed_policies,
+        result.failed,
     )
     return {
         "marked_overdue": result.marked_overdue,
         "notifications": result.notifications,
         "lapsed_policies": result.lapsed_policies,
+        "failed": result.failed,
     }
 
 

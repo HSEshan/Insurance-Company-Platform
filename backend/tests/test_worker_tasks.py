@@ -82,17 +82,24 @@ def test_check_overdue_premiums_task_summarises_the_sweep(worker, monkeypatch, c
 
     async def _sweep(db):
         seen.append(db)
-        return OverdueSweepResult(marked_overdue=3, notifications=2, lapsed_policies=1)
+        return OverdueSweepResult(
+            marked_overdue=3, notifications=2, lapsed_policies=1, failed=4
+        )
 
     monkeypatch.setattr(scheduler_service, "check_overdue_premiums", _sweep)
 
     with caplog.at_level(logging.INFO, logger=tasks.logger.name):
         result = tasks.check_overdue_premiums.run()
 
-    assert result == {"marked_overdue": 3, "notifications": 2, "lapsed_policies": 1}
+    assert result == {
+        "marked_overdue": 3,
+        "notifications": 2,
+        "lapsed_policies": 1,
+        "failed": 4,
+    }
     assert seen == FakeSession.opened  # the service got the task's own session
     assert worker["engine"].disposed == 1
-    assert "Overdue sweep: marked=3 notifications=2 lapsed=1" in caplog.text
+    assert "Overdue sweep: marked=3 notifications=2 lapsed=1 failed=4" in caplog.text
 
 
 def test_cleanup_storage_task_summarises_the_sweep(worker, monkeypatch, caplog) -> None:

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dates import business_today
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
 from app.models.customer import Customer
 from app.models.enums import (
@@ -137,7 +138,7 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
     await _assert_customer_insurable(db, customer_id)
 
     rating_input, details = _rating_and_details(payload, payload.policy_type)
-    today = datetime.now(UTC).date()
+    today = business_today()
 
     quote = Quote(
         id=uuid.uuid4(),
@@ -304,7 +305,7 @@ def _transition(quote: Quote, target: QuoteStatus) -> None:
         )
     if (
         quote.expiry_date
-        and quote.expiry_date < date.today()
+        and quote.expiry_date < business_today()
         and target != QuoteStatus.expired
     ):
         raise AppError(

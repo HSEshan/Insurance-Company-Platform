@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from app.core import storage
 from app.core.config import settings
@@ -555,3 +556,82 @@ async def test_registration_during_cleanup(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(storage, "remove_objects", store.remove_objects)
     await scheduler_service.cleanup_storage(db)  # type: ignore[arg-type]
     assert not store.removed
+
+
+@pytest.mark.parametrize("past_grace", [False, True])
+async def test_failed_first_installment_blocks_only_its_policy(
+    monkeypatch, ledger, caplog, past_grace
+):
+    customer = make_customer()
+    first = make_policy(customer)
+    second = make_policy(customer, number="000002")
+    due = TODAY - timedelta(days=GRACE + 1 if past_grace else 1)
+    bad = make_installment(first, due)
+    good = make_installment(second, due)
+    bad.id = uuid.UUID(int=1)
+    db = MemoryDB(customer, first, second, bad, good)
+    ledger.db = db
+    notify = scheduler_service._notify_payment_overdue
+
+    async def fail_first(db, schedule):
+        nid = await notify(db, schedule)
+        if schedule is bad:
+            raise ValueError("private detail")
+        return nid
+
+    monkeypatch.setattr(scheduler_service, "_notify_payment_overdue", fail_first)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert result == scheduler_service.OverdueSweepResult(1, 1, int(past_grace), 1)
+    assert bad.status == PremiumScheduleStatus.due
+    assert good.status == PremiumScheduleStatus.overdue
+    assert first.status == PolicyStatus.active
+    assert str(bad.id) in caplog.text and "private detail" not in caplog.text
+    [note] = notes(db, NotificationType.payment_overdue)
+    assert note.related_entity_id == good.id
+    assert ledger.queued == [n.id for n in db.added_of(Notification)]
+    assert ledger.commits_at_queue == [1] * len(ledger.queued)
+
+
+async def test_failed_lapse_rolls_back_and_next_policy_lapses(monkeypatch, ledger, caplog):
+    customer = make_customer()
+    bad = make_policy(customer)
+    bad.id = uuid.UUID(int=1)
+    good = make_policy(customer, number="000002")
+    due = TODAY - timedelta(days=GRACE + 1)
+    db = MemoryDB(customer, bad, good, *(
+        make_installment(p, due, PremiumScheduleStatus.overdue) for p in (bad, good)
+    ))
+    notify = scheduler_service._notify_policy_lapsed
+
+    async def fail_first(db, policy):
+        emails = await notify(db, policy)
+        if policy is bad:
+            raise ValueError("private detail")
+        return emails
+
+    monkeypatch.setattr(scheduler_service, "_notify_policy_lapsed", fail_first)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert result == scheduler_service.OverdueSweepResult(0, 0, 1, 1)
+    assert bad.status == PolicyStatus.active and good.status == PolicyStatus.lapsed
+    assert str(bad.id) in caplog.text and "private detail" not in caplog.text
+    [audit] = db.added_of(AuditLog)
+    assert audit.entity_id == good.id
+    [note] = notes(db, NotificationType.policy_lapsed)
+    assert ledger.queued == [note.id] and db.commits == 1
+
+
+@pytest.mark.parametrize("during_lapse", [False, True])
+async def test_disconnect_aborts_sweep(monkeypatch, ledger, during_lapse):
+    customer = make_customer()
+    policy = make_policy(customer)
+    row = make_installment(policy, TODAY - timedelta(days=GRACE + 1))
+    db = MemoryDB(customer, policy, row)
+
+    async def disconnect(*args):
+        raise DBAPIError(None, None, ConnectionError(), connection_invalidated=True)
+
+    target = "_notify_policy_lapsed" if during_lapse else "_notify_payment_overdue"
+    monkeypatch.setattr(scheduler_service, target, disconnect)
+    with pytest.raises(DBAPIError):
+        await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert db.commits == 0 and not ledger.queued

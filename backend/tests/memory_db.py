@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -188,6 +189,21 @@ class MemoryDB:
         raise NotImplementedError(f"execute() on {type(stmt).__name__}")
 
     # ----------------------------------------------------------- unit of work
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        tables = {table: rows.copy() for table, rows in self.tables.items()}
+        snapshots = [(row, vars(row).copy()) for rows in tables.values() for row in rows]
+        added = len(self.added)
+        try:
+            yield
+        except Exception:
+            self.tables = tables
+            del self.added[added:]
+            for row, state in snapshots:
+                vars(row).clear()
+                vars(row).update(state)
+            raise
+
     def add(self, obj: Any) -> None:
         self.added.append(obj)
         self._store(obj)

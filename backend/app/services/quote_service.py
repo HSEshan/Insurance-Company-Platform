@@ -7,7 +7,6 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,74 +72,17 @@ def to_read(quote: Quote) -> QuoteRead:
     )
 
 
-# Rating field -> policy field for names that differ between the two blocks.
-_DETAIL_ALIASES = {
-    PolicyType.auto: {"vehicle_year": "year"},
-    PolicyType.home: {"has_flood_rider": "flood_coverage"},
-    PolicyType.life: {"term_years": "policy_term_years"},
-}
-
-
-def _rate_payload(quote: Quote, payload: QuoteCreate | QuoteUpdate) -> None:
-    line = quote.policy_type
-    rating: AutoRatingInput | HomeRatingInput | LifeRatingInput | None
-    details: BaseModel | None
-    input_type: type[AutoRatingInput | HomeRatingInput | LifeRatingInput]
-    if line == PolicyType.auto:
-        rating, details, input_type = (
-            payload.auto_rating,
-            payload.auto_details,
-            AutoRatingInput,
-        )
-    elif line == PolicyType.home:
-        rating, details, input_type = (
-            payload.home_rating,
-            payload.home_details,
-            HomeRatingInput,
-        )
-    else:
-        rating, details, input_type = (
-            payload.life_rating,
-            payload.life_details,
-            LifeRatingInput,
-        )
-    if rating is None and details is None:
-        return
-
-    values = rating.model_dump() if rating else dict(quote.rating_inputs or {})
-    policy = details.model_dump(mode="json") if details else dict(quote.policy_details or {})
-    # Explicit edits on either side win over defaults or stored values.
-    for key in input_type.model_fields:
-        field = _DETAIL_ALIASES[line].get(key, key)
-        if field not in policy:
-            continue
-        if details and field in details.model_fields_set:
-            value = getattr(details, field)
-            if value is None and field == "year":
-                continue
-            if rating and key in rating.model_fields_set and values[key] != value:
-                raise AppError(
-                    f"Conflicting quote values for {key} and {field}.",
-                    code="QUOTE_DETAILS_MISMATCH",
-                    status_code=422,
-                )
-            values[key] = value
-
-    # Apply corrections first so drafts with legacy sub-cent amounts can be repaired.
-    try:
-        inputs = input_type.model_validate(values)
-    except ValidationError as exc:
-        raise AppError(
-            "Stored rating inputs are invalid. Supply corrected rating inputs.",
-            code="INVALID_RATING_INPUTS",
-            status_code=422,
-        ) from exc
-    for key, value in inputs.model_dump(mode="json").items():
-        field = _DETAIL_ALIASES[line].get(key, key)
-        if field in policy:
-            policy[field] = value
-    quote.policy_details = policy
-    _apply_rating(quote, line, inputs)
+def _rating_and_details(
+    payload: QuoteCreate | QuoteUpdate, policy_type: PolicyType
+) -> tuple[AutoRatingInput | HomeRatingInput | LifeRatingInput, dict[str, Any]]:
+    if policy_type == PolicyType.auto:
+        assert payload.auto_rating is not None and payload.auto_details is not None
+        return payload.auto_rating, payload.auto_details.model_dump(mode="json")
+    if policy_type == PolicyType.home:
+        assert payload.home_rating is not None and payload.home_details is not None
+        return payload.home_rating, payload.home_details.model_dump(mode="json")
+    assert payload.life_rating is not None and payload.life_details is not None
+    return payload.life_rating, payload.life_details.model_dump(mode="json")
 
 
 def _apply_rating(quote: Quote, policy_type: PolicyType, rating_input: Any) -> None:
@@ -195,6 +137,7 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
     customer_id = await _resolve_customer_id(db, actor, payload.customer_id)
     await _assert_customer_insurable(db, customer_id)
 
+    rating_input, details = _rating_and_details(payload, payload.policy_type)
     today = business_today()
 
     quote = Quote(
@@ -206,8 +149,9 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
         expiry_date=today + timedelta(days=QUOTE_VALIDITY_DAYS),
         agent_id=actor.id if actor.role != UserRole.customer else None,
         notes=payload.notes,
+        policy_details=details,
     )
-    _rate_payload(quote, payload)
+    _apply_rating(quote, payload.policy_type, rating_input)
     db.add(quote)
     await audit_service.record(
         db,
@@ -311,7 +255,28 @@ async def update_quote(
     if "notes" in data:
         quote.notes = data["notes"]
 
-    _rate_payload(quote, payload)
+    # Re-rate when either rating or details for the LOB are supplied.
+    if quote.policy_type == PolicyType.auto and (
+        payload.auto_rating is not None or payload.auto_details is not None
+    ):
+        auto_input = payload.auto_rating or AutoRatingInput.model_validate(quote.rating_inputs)
+        if payload.auto_details is not None:
+            quote.policy_details = payload.auto_details.model_dump(mode="json")
+        _apply_rating(quote, PolicyType.auto, auto_input)
+    elif quote.policy_type == PolicyType.home and (
+        payload.home_rating is not None or payload.home_details is not None
+    ):
+        home_input = payload.home_rating or HomeRatingInput.model_validate(quote.rating_inputs)
+        if payload.home_details is not None:
+            quote.policy_details = payload.home_details.model_dump(mode="json")
+        _apply_rating(quote, PolicyType.home, home_input)
+    elif quote.policy_type == PolicyType.life and (
+        payload.life_rating is not None or payload.life_details is not None
+    ):
+        life_input = payload.life_rating or LifeRatingInput.model_validate(quote.rating_inputs)
+        if payload.life_details is not None:
+            quote.policy_details = payload.life_details.model_dump(mode="json")
+        _apply_rating(quote, PolicyType.life, life_input)
 
     await audit_service.record(
         db,
@@ -424,7 +389,9 @@ async def approve_quote(db: AsyncSession, quote_id: uuid.UUID, actor: User) -> Q
         quote.customer_id,
         notification_type=NotificationType.quote_ready,
         title="Quote approved",
-        body=(f"Your {quote.policy_type.value} quote is approved and ready to bind."),
+        body=(
+            f"Your {quote.policy_type.value} quote is approved and ready to bind."
+        ),
         related_entity_type="quote",
         related_entity_id=quote.id,
     )

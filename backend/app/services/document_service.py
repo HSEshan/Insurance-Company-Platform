@@ -175,16 +175,6 @@ async def lock_upload(db: AsyncSession, bucket: str, key: str) -> None:
     await db.execute(select(func.pg_advisory_xact_lock(lock_id)))
 
 
-async def _lock_and_check_reference(db: AsyncSession, bucket: str, key: str) -> bool:
-    await lock_upload(db, bucket, key)
-    reference = await db.scalar(
-        select(Document.id)
-        .where(Document.storage_bucket == bucket, Document.storage_key == key)
-        .limit(1)
-    )
-    return reference is not None
-
-
 async def record_document(
     db: AsyncSession, actor: User, payload: DocumentCreate
 ) -> Document:
@@ -212,12 +202,7 @@ async def record_document(
     validate_mime_type(payload.mime_type)
 
     # Trust the object store over the client for existence and size.
-    if await _lock_and_check_reference(db, expected_bucket, payload.storage_key):
-        raise AppError(
-            "This upload has already been recorded.",
-            code="UPLOAD_ALREADY_RECORDED",
-            status_code=409,
-        )
+    await lock_upload(db, expected_bucket, payload.storage_key)
     size = await storage.object_size(expected_bucket, payload.storage_key)
     if size is None:
         raise AppError(
@@ -225,9 +210,6 @@ async def record_document(
             code="UPLOAD_NOT_FOUND",
             status_code=409,
         )
-    if size == 0:
-        await storage.remove_object(expected_bucket, payload.storage_key)
-        raise AppError("The uploaded file is empty.", code="EMPTY_UPLOAD", status_code=422)
     if size > settings.max_upload_size_bytes:
         await storage.remove_object(expected_bucket, payload.storage_key)
         raise AppError(
@@ -531,6 +513,4 @@ async def delete_document(
     await db.commit()
     # Drop the object last: a stale object is recoverable, a metadata row
     # pointing at a deleted object is a broken download for the user.
-    # A retry may have registered the same key before or just after commit.
-    if not await _lock_and_check_reference(db, bucket, key):
-        await storage.remove_object(bucket, key)
+    await storage.remove_object(bucket, key)

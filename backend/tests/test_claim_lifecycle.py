@@ -15,6 +15,7 @@ from decimal import Decimal
 import pytest
 
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
+from app.models.audit import AuditLog
 from app.models.billing import Payment
 from app.models.claim import ClaimNote
 from app.models.customer import Customer
@@ -30,7 +31,13 @@ from app.models.enums import (
 )
 from app.models.notification import Notification
 from app.models.policy import Policy
-from app.schemas.claim import ClaimApprove, ClaimCreate, ClaimReject, ClaimResolveDispute
+from app.schemas.claim import (
+    ClaimApprove,
+    ClaimCreate,
+    ClaimNoteCreate,
+    ClaimReject,
+    ClaimResolveDispute,
+)
 from app.services import claim_service, notification_service
 from app.workers import tasks as worker_tasks
 from tests.memory_db import MemoryDB
@@ -185,6 +192,12 @@ async def test_customer_files_on_own_policy_and_claim_is_bound_to_policy_owner()
     # policy, own profile, prior-claims count
     db = FakeSession(policy, customer_for(me, policy), 0)
 
+    async def flush() -> None:  # like the real session: ids exist from here on
+        for row in db.added:
+            row.id = row.id or uuid.uuid4()
+
+    db.flush = flush
+
     claim = await claim_service.submit_claim(
         db, me, claim_payload(policy, estimated_damage=Decimal("1200.005"))
     )
@@ -197,6 +210,15 @@ async def test_customer_files_on_own_policy_and_claim_is_bound_to_policy_owner()
     # Stored at the column's precision so the worker re-score agrees.
     assert claim.estimated_damage == Decimal("1200.01")
     assert db.commits == 1
+    [event] = [row for row in db.added if isinstance(row, AuditLog)]
+    assert event.action == "claim.submitted"
+    assert (event.entity_id, event.actor_id) == (claim.id, me.id)
+    assert event.old_value is None
+    assert event.new_value == {
+        "status": "submitted",
+        "claim_number": claim.claim_number,
+        "claim_type": claim.claim_type.value,
+    }
 
 
 async def test_risky_submission_is_flagged_with_an_internal_note() -> None:
@@ -338,6 +360,61 @@ async def test_customer_disputes_own_rejected_claim() -> None:
     db = FakeSession(claim, Customer(id=claim.customer_id, user_id=me.id))
     await claim_service.dispute_claim(db, claim.id, me, "The damage is new.")
     assert claim.status == ClaimStatus.disputed
+    assert_transition(db, claim, me, ClaimStatus.rejected, ClaimStatus.disputed)
+
+
+def assert_transition(db, claim, actor, before, after):
+    assert db.commits == 1
+    assert claim.status == after
+    events = [row for row in db.added if isinstance(row, AuditLog)]
+    assert len(events) == 1
+    event = events[0]
+    assert (event.entity_type, event.entity_id) == ("claim", claim.id)
+    assert (event.actor_id, event.actor_role) == (actor.id, actor.role)
+    assert event.action == f"claim.{after.value}"
+    assert event.old_value == {"status": before.value}
+    assert event.new_value == {"status": after.value}
+
+
+async def test_failed_close_leaves_audit_empty():
+    claim = make_claim(status=ClaimStatus.assigned)
+    db = FakeSession(claim)
+    with pytest.raises(AppError):
+        await claim_service.close_claim(db, claim.id, make_user(UserRole.manager))
+    assert db.commits == 0
+    assert not db.added
+
+
+@pytest.mark.parametrize("before", [ClaimStatus.paid, ClaimStatus.rejected])
+async def test_close_audits_previous_status(before):
+    claim = make_claim(status=before)
+    manager = make_user(UserRole.manager)
+    db = FakeSession(claim)
+    await claim_service.close_claim(db, claim.id, manager)
+    assert_transition(db, claim, manager, before, ClaimStatus.closed)
+
+
+@pytest.mark.parametrize("before", [ClaimStatus.assigned, ClaimStatus.investigating])
+async def test_request_info_audits_status_without_message(before):
+    actor = make_user(UserRole.adjuster)
+    claim = make_claim(status=before, adjuster_id=actor.id)
+    db = FakeSession(claim)
+    await claim_service.request_info(db, claim.id, actor, "Provide the estimate.")
+    assert_transition(db, claim, actor, before, ClaimStatus.info_requested)
+
+
+@pytest.mark.parametrize("path", ["start", "resume", "note"])
+async def test_investigation_audits_each_entry_path(path):
+    actor = make_user(UserRole.adjuster)
+    before = ClaimStatus.info_requested if path == "resume" else ClaimStatus.assigned
+    claim = make_claim(status=before, adjuster_id=actor.id)
+    db = FakeSession(claim)
+    if path == "note":
+        note = ClaimNoteCreate(body="Inspection", note_type=ClaimNoteType.investigation)
+        await claim_service.add_note(db, claim.id, actor, note)
+    else:
+        await claim_service.start_investigation(db, claim.id, actor)
+    assert_transition(db, claim, actor, before, ClaimStatus.investigating)
 
 
 @pytest.mark.parametrize("role", [UserRole.agent, UserRole.manager])

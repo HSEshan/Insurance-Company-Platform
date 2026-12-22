@@ -65,7 +65,7 @@ def actor() -> Any:
 
 
 CASES = {
-    "assign_claim": ("claims", lambda db: claim_service.assign_claim(db, ID, ID)),
+    "assign_claim": ("claims", lambda db: claim_service.assign_claim(db, ID, ID, actor())),
     "investigate": (
         "claims",
         lambda db: claim_service.start_investigation(db, ID, actor()),

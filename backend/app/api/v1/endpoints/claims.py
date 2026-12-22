@@ -162,7 +162,7 @@ async def assign_claim(
     current_user: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    claim = await claim_service.assign_claim(db, claim_id, payload.adjuster_id)
+    claim = await claim_service.assign_claim(db, claim_id, payload.adjuster_id, current_user)
     return ok(claim_service.to_read(claim, current_user))
 
 

@@ -345,6 +345,18 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
     )
     db.add(claim)
     await db.flush()
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="claim.submitted",
+        entity_type="claim",
+        entity_id=claim.id,
+        new_value={
+            "status": claim.status.value,
+            "claim_number": claim.claim_number,
+            "claim_type": claim.claim_type.value,
+        },
+    )
 
     if signals:
         db.add(
@@ -559,7 +571,7 @@ async def rescore_claim_fraud(
 
 
 async def assign_claim(
-    db: AsyncSession, claim_id: uuid.UUID, adjuster_id: uuid.UUID
+    db: AsyncSession, claim_id: uuid.UUID, adjuster_id: uuid.UUID, actor: User
 ) -> Claim:
     claim = await get_claim(db, claim_id, for_update=True)
     if claim.status not in {ClaimStatus.submitted, ClaimStatus.assigned}:
@@ -582,8 +594,18 @@ async def assign_claim(
             status_code=422,
         )
 
+    previous = {"status": claim.status.value, "adjuster_id": claim.adjuster_id}
     claim.adjuster_id = adjuster_id
     claim.status = ClaimStatus.assigned
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="claim.assigned",
+        entity_type="claim",
+        entity_id=claim.id,
+        old_value=previous,
+        new_value={"status": claim.status.value, "adjuster_id": adjuster_id},
+    )
     adjuster_notif = await notification_service.emit(
         db,
         user_id=adjuster_id,
@@ -599,6 +621,22 @@ async def assign_claim(
     return claim
 
 
+async def _change_status(
+    db: AsyncSession, claim: Claim, actor: User, status: ClaimStatus
+) -> None:
+    previous = claim.status
+    claim.status = status
+    await audit_service.record(
+        db,
+        actor=actor,
+        action=f"claim.{status.value}",
+        entity_type="claim",
+        entity_id=claim.id,
+        old_value={"status": previous.value},
+        new_value={"status": status.value},
+    )
+
+
 async def start_investigation(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim:
     claim = await get_claim_for(db, claim_id, actor, for_update=True)
     if claim.status not in {
@@ -611,7 +649,7 @@ async def start_investigation(db: AsyncSession, claim_id: uuid.UUID, actor: User
             status_code=409,
         )
     _assert_adjuster_or_manager(claim, actor)
-    claim.status = ClaimStatus.investigating
+    await _change_status(db, claim, actor, ClaimStatus.investigating)
     await db.commit()
     await db.refresh(claim)
     return claim
@@ -636,7 +674,7 @@ async def request_info(
             status_code=409,
         )
     _assert_adjuster_or_manager(claim, actor)
-    claim.status = ClaimStatus.info_requested
+    await _change_status(db, claim, actor, ClaimStatus.info_requested)
     db.add(
         ClaimNote(
             claim_id=claim.id,
@@ -789,7 +827,7 @@ async def dispute_claim(
             code="INVALID_CLAIM_STATUS",
             status_code=409,
         )
-    claim.status = ClaimStatus.disputed
+    await _change_status(db, claim, actor, ClaimStatus.disputed)
     db.add(
         ClaimNote(
             claim_id=claim.id,
@@ -972,7 +1010,7 @@ async def close_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Cla
             code="INVALID_CLAIM_STATUS",
             status_code=409,
         )
-    claim.status = ClaimStatus.closed
+    await _change_status(db, claim, actor, ClaimStatus.closed)
     await db.commit()
     await db.refresh(claim)
     return claim
@@ -1010,7 +1048,7 @@ async def add_note(
         claim.status == ClaimStatus.assigned
         and payload.note_type == ClaimNoteType.investigation
     ):
-        claim.status = ClaimStatus.investigating
+        await _change_status(db, claim, actor, ClaimStatus.investigating)
     await db.commit()
     await db.refresh(note)
     return note

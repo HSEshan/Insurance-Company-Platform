@@ -259,11 +259,32 @@ async def test_manager_assigns_unassigned_claim_and_adjuster_then_has_access() -
     assert result["data"].adjuster_id == adjuster.id
 
 
+@pytest.mark.parametrize("initial", [ClaimStatus.submitted, ClaimStatus.assigned])
+async def test_assignment_audits_manager_and_both_adjusters(initial):
+    manager = make_user(UserRole.manager)
+    adjuster = make_user(UserRole.adjuster)
+    previous = uuid.uuid4() if initial == ClaimStatus.assigned else None
+    claim = make_claim(status=initial, adjuster_id=previous)
+    db = FakeSession(claim, adjuster)
+    await claims_api.assign_claim(claim.id, ClaimAssign(adjuster_id=adjuster.id), manager, db)
+    (event,) = [row for row in db.added if getattr(row, "action", None) == "claim.assigned"]
+    assert (event.entity_type, event.entity_id) == ("claim", claim.id)
+    assert (event.actor_id, event.actor_role) == (manager.id, manager.role)
+    assert event.old_value == {
+        "status": initial.value,
+        "adjuster_id": str(previous) if previous else None,
+    }
+    assert event.new_value == {"status": "assigned", "adjuster_id": str(adjuster.id)}
+    assert db.commits == 1
+
+
 async def test_reassignment_removes_previous_adjusters_access() -> None:
     first, second = make_user(UserRole.adjuster), make_user(UserRole.adjuster)
     claim = make_claim(adjuster_id=first.id)
 
-    await claim_service.assign_claim(FakeSession(claim, second), claim.id, second.id)
+    await claim_service.assign_claim(
+        FakeSession(claim, second), claim.id, second.id, make_user(UserRole.manager)
+    )
 
     with pytest.raises(ForbiddenError):
         await claims_api.get_claim(claim.id, first, FakeSession(claim))

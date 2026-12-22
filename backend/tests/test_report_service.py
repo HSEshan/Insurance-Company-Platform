@@ -554,3 +554,24 @@ async def test_customer_policy_history_without_an_agent() -> None:
         "300.00",
         "",
     ]
+
+
+async def test_loss_windows_include_exactly_twelve_calendar_months() -> None:
+    class Capture(ScriptedDB):
+        def _log(self, stmt: Any) -> None:
+            self.statements.append(
+                str(
+                    stmt.compile(
+                        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                    )
+                )
+            )
+
+    db = Capture(scalar=[None] * 9, execute=[[] for _ in range(7)])
+    today = date(2024, 2, 29)
+    await rs.manager_dashboard(db, today=today)
+    await rs.loss_ratio_by_line(db, today=today)
+    payments = [s for s in db.statements if "processed_at" in s]
+    assert len(payments) == 5
+    assert sum("2023-03-01" in s for s in payments) == 4
+    assert all("2024-03-01" in s for s in payments)

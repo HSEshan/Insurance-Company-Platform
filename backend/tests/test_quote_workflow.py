@@ -795,3 +795,99 @@ async def test_incomplete_submission(field: str) -> None:
         await quote_service.submit_quote(MemoryDB(quote), quote.id)
     assert exc.value.code == "QUOTE_INCOMPLETE"
     assert quote.status == QuoteStatus.draft
+
+
+async def test_details_change_can_trigger_life_decline() -> None:
+    cust = make_customer()
+    db = MemoryDB(cust)
+    quote = await quote_service.create_quote(
+        db,
+        make_user(UserRole.agent),
+        QuoteCreate(
+            customer_id=cust.id,
+            policy_type=PolicyType.life,
+            effective_date=TODAY,
+            life_rating=life_rating(age=76),
+            life_details=life_details(),
+        ),
+    )
+    await quote_service.update_quote(
+        db, quote.id, QuoteUpdate(life_details=life_details(coverage_amount="500001"))
+    )
+    assert quote.status == QuoteStatus.rejected
+    assert quote.rating_inputs["coverage_amount"] == "500001"
+
+
+async def test_conflicting_coverage_rejected() -> None:
+    cust = make_customer()
+    with pytest.raises(AppError, match="coverage_amount"):
+        await quote_service.create_quote(
+            MemoryDB(cust),
+            make_user(UserRole.agent),
+            QuoteCreate(
+                customer_id=cust.id,
+                policy_type=PolicyType.life,
+                effective_date=TODAY,
+                life_rating=life_rating(age=76),
+                life_details=life_details(coverage_amount="500001"),
+            ),
+        )
+
+
+async def test_rating_edit_updates_bind_details() -> None:
+    quote = make_quote(QuoteStatus.draft)
+    await quote_service.update_quote(
+        MemoryDB(quote), quote.id, QuoteUpdate(auto_rating=auto_rating(annual_mileage=0))
+    )
+    assert quote.policy_details["annual_mileage"] == 0
+
+
+async def test_decline_audit_status() -> None:
+    cust = make_customer()
+    db = MemoryDB(cust)
+    await quote_service.create_quote(
+        db,
+        make_user(UserRole.agent),
+        auto_payload(cust.id, dui_count=1, at_fault_claims_3yr=3),
+    )
+    assert db.added_of(AuditLog)[0].new_value["status"] == "rejected"
+
+
+def test_half_cent_life_rate() -> None:
+    from app.services.rating import rate_life
+
+    # 101.08 * 1.10 * 1.25 = 138.985
+    assert rate_life(life_rating(coverage_amount="101080")).annual_premium == Decimal("138.99")
+
+
+@pytest.mark.parametrize("factory", [auto_details, auto_rating])
+def test_no_fractional_cent_deductible(factory) -> None:
+    with pytest.raises(ValueError):
+        factory(collision_deductible="999.999")
+    assert factory(collision_deductible="0.000").collision_deductible == 0
+
+
+async def test_details_can_correct_legacy_fractional_cent_deductible() -> None:
+    quote = make_quote(QuoteStatus.draft)
+    quote.rating_inputs["collision_deductible"] = "999.999"
+    db = MemoryDB(quote)
+    with pytest.raises(AppError) as exc:
+        await quote_service.update_quote(
+            db, quote.id, QuoteUpdate(auto_details=auto_details())
+        )
+    assert exc.value.status_code == 422
+    await quote_service.update_quote(
+        db, quote.id, QuoteUpdate(auto_details=auto_details(collision_deductible="1000"))
+    )
+    assert quote.rating_inputs["collision_deductible"] == "1000"
+    assert quote.policy_details["collision_deductible"] == "1000"
+
+
+async def test_home_rider_edit_clears_decline_condition() -> None:
+    quote = make_quote(QuoteStatus.draft, policy_type=PolicyType.home)
+    quote.rating_inputs = home_rating(in_flood_zone=True).model_dump(mode="json")
+    await quote_service.update_quote(
+        MemoryDB(quote), quote.id, QuoteUpdate(home_details=home_details(flood_coverage=True))
+    )
+    assert quote.rating_inputs["has_flood_rider"] is True
+    assert quote.status == QuoteStatus.draft

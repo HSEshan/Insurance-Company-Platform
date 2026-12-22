@@ -40,9 +40,9 @@ class AutoDetailsCreate(BaseModel):
     annual_mileage: int = Field(default=12000, ge=0, le=200000)
     garaging_zip: str | None = Field(default=None, max_length=10)
     coverage_type: AutoCoverageType = AutoCoverageType.full_coverage
-    liability_limit: Decimal | None = Field(default=Decimal("100000"), ge=0)
-    collision_deductible: Decimal = Field(default=Decimal("500"), ge=0)
-    comprehensive_deductible: Decimal = Field(default=Decimal("500"), ge=0)
+    liability_limit: Decimal | None = Field(default=Decimal("100000"), ge=0, decimal_places=2)
+    collision_deductible: Decimal = Field(default=Decimal("500"), ge=0, decimal_places=2)
+    comprehensive_deductible: Decimal = Field(default=Decimal("500"), ge=0, decimal_places=2)
     uninsured_motorist: bool = False
     roadside_assistance: bool = False
     rental_reimbursement: bool = False
@@ -59,11 +59,11 @@ class HomeDetailsCreate(BaseModel):
     construction_type: ConstructionType = ConstructionType.frame
     roof_type: RoofType = RoofType.shingle
     roof_year: int = Field(ge=1800, le=2100)
-    home_value: Decimal | None = Field(default=None, ge=0)
-    dwelling_coverage: Decimal = Field(gt=0)
-    personal_property_coverage: Decimal | None = Field(default=None, ge=0)
-    liability_coverage: Decimal | None = Field(default=None, ge=0)
-    deductible: Decimal = Field(default=Decimal("1000"), ge=0)
+    home_value: Decimal | None = Field(default=None, ge=0, decimal_places=2)
+    dwelling_coverage: Decimal = Field(gt=0, decimal_places=2)
+    personal_property_coverage: Decimal | None = Field(default=None, ge=0, decimal_places=2)
+    liability_coverage: Decimal | None = Field(default=None, ge=0, decimal_places=2)
+    deductible: Decimal = Field(default=Decimal("1000"), ge=0, decimal_places=2)
     flood_coverage: bool = False
     earthquake_coverage: bool = False
     home_business_coverage: bool = False
@@ -80,7 +80,7 @@ class BeneficiaryCreate(BaseModel):
 
 
 class LifeDetailsCreate(BaseModel):
-    coverage_amount: Decimal = Field(gt=0)
+    coverage_amount: Decimal = Field(gt=0, decimal_places=2)
     policy_term_years: int | None = Field(default=20, ge=5, le=40)
     life_type: LifeType = LifeType.term
     tobacco_user: bool = False

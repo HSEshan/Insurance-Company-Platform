@@ -7,7 +7,7 @@ premium and each named multiplicative factor that was applied.
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
-from functools import reduce
+from math import prod
 
 from app.models.enums import LifeType, PolicyType, RiskTier
 from app.services.rating import tables
@@ -24,8 +24,13 @@ REFERENCE_YEAR = 2026
 _CENTS = Decimal("0.01")
 
 
-def _money(value: float | Decimal) -> Decimal:
-    return Decimal(str(value)).quantize(_CENTS, rounding=ROUND_HALF_UP)
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(_CENTS, rounding=ROUND_HALF_UP)
+
+
+def _surcharge(count: int, rate: float) -> float:
+    # Keep the public multiplier numeric without accumulating float error.
+    return float(1 + count * Decimal(str(rate)))
 
 
 def _credit_factor(credit_score: int) -> float:
@@ -40,22 +45,22 @@ def _credit_factor(credit_score: int) -> float:
     return 1.30
 
 
-def _risk_tier(total_factor: float) -> RiskTier:
-    if total_factor <= 0.95:
+def _risk_tier(total_factor: Decimal) -> RiskTier:
+    if total_factor <= Decimal("0.95"):
         return RiskTier.preferred
-    if total_factor <= 1.30:
+    if total_factor <= Decimal("1.30"):
         return RiskTier.standard
     return RiskTier.substandard
 
 
 def _finalize(
-    base: float,
+    base: Decimal,
     factors: list[RatingFactor],
     *,
     declined: bool = False,
     decline_reasons: list[str] | None = None,
 ) -> RatingResult:
-    total_factor = reduce(lambda acc, f: acc * f.multiplier, factors, 1.0)
+    total_factor = prod((Decimal(str(f.multiplier)) for f in factors), start=Decimal(1))
     annual = _money(base * total_factor)
     monthly = _money(annual / Decimal(12))
     tier = RiskTier.declined if declined else _risk_tier(total_factor)
@@ -137,23 +142,23 @@ def rate_auto(inp: AutoRatingInput) -> RatingResult:
         factors.append(
             RatingFactor(
                 name="dui_surcharge",
-                multiplier=1.0 + inp.dui_count * tables.AUTO_DUI_SURCHARGE,
+                multiplier=_surcharge(inp.dui_count, tables.AUTO_DUI_SURCHARGE),
             )
         )
     if inp.speeding_violations:
         factors.append(
             RatingFactor(
                 name="speeding_surcharge",
-                multiplier=1.0
-                + inp.speeding_violations * tables.AUTO_SPEEDING_SURCHARGE,
+                multiplier=_surcharge(inp.speeding_violations, tables.AUTO_SPEEDING_SURCHARGE),
             )
         )
     if inp.at_fault_claims_3yr:
         factors.append(
             RatingFactor(
                 name="claims_surcharge",
-                multiplier=1.0
-                + inp.at_fault_claims_3yr * tables.AUTO_AT_FAULT_CLAIM_SURCHARGE,
+                multiplier=_surcharge(
+                    inp.at_fault_claims_3yr, tables.AUTO_AT_FAULT_CLAIM_SURCHARGE
+                ),
             )
         )
     if inp.anti_theft_device:
@@ -168,7 +173,10 @@ def rate_auto(inp: AutoRatingInput) -> RatingResult:
         else []
     )
     return _finalize(
-        tables.AUTO_BASE_PREMIUM, factors, declined=declined, decline_reasons=reasons
+        Decimal(str(tables.AUTO_BASE_PREMIUM)),
+        factors,
+        declined=declined,
+        decline_reasons=reasons,
     )
 
 
@@ -195,7 +203,7 @@ def _home_deductible_factor(deductible: Decimal) -> float:
 
 
 def rate_home(inp: HomeRatingInput) -> RatingResult:
-    base = float(inp.dwelling_coverage) / 1000.0 * tables.HOME_RATE_PER_1000
+    base = inp.dwelling_coverage / 1000 * Decimal(str(tables.HOME_RATE_PER_1000))
 
     factors: list[RatingFactor] = [
         RatingFactor(
@@ -209,9 +217,7 @@ def rate_home(inp: HomeRatingInput) -> RatingResult:
             multiplier=tables.HOME_CONSTRUCTION_FACTOR[inp.construction_type],
         ),
         RatingFactor(name="roof_age", multiplier=_home_roof_factor(inp.roof_year)),
-        RatingFactor(
-            name="deductible", multiplier=_home_deductible_factor(inp.deductible)
-        ),
+        RatingFactor(name="deductible", multiplier=_home_deductible_factor(inp.deductible)),
         RatingFactor(name="credit", multiplier=_credit_factor(inp.credit_score)),
     ]
 
@@ -221,7 +227,7 @@ def rate_home(inp: HomeRatingInput) -> RatingResult:
         factors.append(
             RatingFactor(
                 name="claims_surcharge",
-                multiplier=1.0 + inp.claims_3yr * tables.HOME_CLAIM_SURCHARGE,
+                multiplier=_surcharge(inp.claims_3yr, tables.HOME_CLAIM_SURCHARGE),
             )
         )
     if inp.in_flood_zone:
@@ -265,12 +271,10 @@ def _life_term_factor(term_years: int | None) -> float:
 
 def rate_life(inp: LifeRatingInput) -> RatingResult:
     mortality = tables.lookup_life_mortality(inp.age)
-    base = float(inp.coverage_amount) / 1000.0 * mortality
+    base = inp.coverage_amount / 1000 * Decimal(str(mortality))
 
     factors: list[RatingFactor] = [
-        RatingFactor(
-            name="life_type", multiplier=tables.LIFE_TYPE_FACTOR[inp.life_type]
-        ),
+        RatingFactor(name="life_type", multiplier=tables.LIFE_TYPE_FACTOR[inp.life_type]),
         RatingFactor(
             name="health_class", multiplier=tables.LIFE_HEALTH_FACTOR[inp.health_class]
         ),
@@ -281,9 +285,7 @@ def rate_life(inp: LifeRatingInput) -> RatingResult:
             RatingFactor(name="term_length", multiplier=_life_term_factor(inp.term_years))
         )
     if inp.is_female:
-        factors.append(
-            RatingFactor(name="gender", multiplier=tables.LIFE_FEMALE_FACTOR)
-        )
+        factors.append(RatingFactor(name="gender", multiplier=tables.LIFE_FEMALE_FACTOR))
     if inp.tobacco_user:
         factors.append(
             RatingFactor(
@@ -297,9 +299,7 @@ def rate_life(inp: LifeRatingInput) -> RatingResult:
         and inp.coverage_amount > Decimal("500000")
         and inp.life_type == LifeType.term
     )
-    reasons = (
-        ["New term life over $500K is not offered above age 75."] if declined else []
-    )
+    reasons = ["New term life over $500K is not offered above age 75."] if declined else []
     return _finalize(base, factors, declined=declined, decline_reasons=reasons)
 
 

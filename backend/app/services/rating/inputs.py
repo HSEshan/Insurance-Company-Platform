@@ -22,7 +22,7 @@ class AutoRatingInput(BaseModel):
     vehicle_year: int = Field(ge=1950, le=2100)
     coverage_type: AutoCoverageType = AutoCoverageType.full_coverage
     annual_mileage: int = Field(default=12000, ge=0, le=200000)
-    collision_deductible: Decimal = Field(default=Decimal("500"), ge=0)
+    collision_deductible: Decimal = Field(default=Decimal("500"), ge=0, decimal_places=2)
     dui_count: int = Field(default=0, ge=0)
     speeding_violations: int = Field(default=0, ge=0)
     at_fault_claims_3yr: int = Field(default=0, ge=0)
@@ -33,11 +33,11 @@ class AutoRatingInput(BaseModel):
 
 class HomeRatingInput(BaseModel):
     state: str = Field(min_length=2, max_length=2)
-    dwelling_coverage: Decimal = Field(gt=0)
+    dwelling_coverage: Decimal = Field(gt=0, decimal_places=2)
     year_built: int = Field(ge=1800, le=2100)
     roof_year: int = Field(ge=1800, le=2100)
     construction_type: ConstructionType = ConstructionType.frame
-    deductible: Decimal = Field(default=Decimal("1000"), ge=0)
+    deductible: Decimal = Field(default=Decimal("1000"), ge=0, decimal_places=2)
     claims_3yr: int = Field(default=0, ge=0)
     in_flood_zone: bool = False
     has_flood_rider: bool = False
@@ -47,7 +47,7 @@ class HomeRatingInput(BaseModel):
 
 class LifeRatingInput(BaseModel):
     age: int = Field(ge=18, le=85)
-    coverage_amount: Decimal = Field(gt=0)
+    coverage_amount: Decimal = Field(gt=0, decimal_places=2)
     life_type: LifeType = LifeType.term
     term_years: int | None = Field(default=20, ge=5, le=40)
     is_female: bool = False

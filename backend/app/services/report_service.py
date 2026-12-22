@@ -225,7 +225,7 @@ async def manager_dashboard(
     avg_days = await _avg_days_to_close(db)
 
     premium_12m, payouts_12m = await _premium_and_payouts(
-        db, since=add_months(this_month, -12), until=next_month
+        db, since=window_start, until=next_month
     )
     loss_ratio = compute_loss_ratio(premium_12m, payouts_12m)
 
@@ -730,7 +730,7 @@ async def loss_ratio_by_line(
     db: AsyncSession, *, today: date | None = None
 ) -> list[LossRatioRow]:
     today = today or date.today()
-    since = add_months(month_start(today), -12)
+    since = month_buckets(today)[0]
     until = month_start(add_months(month_start(today), 1))
 
     premium_rows = (

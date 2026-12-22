@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { fireEvent, cleanup, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { failure, field, ok, page } from "../../test/page";
@@ -135,3 +136,45 @@ describe("DocumentsCard", () => {
   });
 });
 
+
+it("distinguishes a failed document list from zero attachments", async () => {
+  server.use(http.get(docs, () => failure("Unavailable", 503)));
+  page(<DocumentsCard ownerType="customer" ownerId="test" />, "customer");
+  expect(await screen.findByText("Failed to load documents.")).toBeVisible();
+  expect(screen.queryByText("No documents attached yet.")).toBeNull();
+  expect(screen.queryByText("0 files")).toBeNull();
+});
+
+it("does not report an empty list while the first request is paused offline", () => {
+  onlineManager.setOnline(false);
+  try {
+    page(<DocumentsCard ownerType="customer" ownerId="test" />, "customer");
+    expect(screen.queryByText("No documents attached yet.")).toBeNull();
+    expect(screen.getByText(/Loading/)).toBeVisible();
+  } finally {
+    cleanup();
+    onlineManager.setOnline(true);
+  }
+});
+
+it("keeps the loaded list on screen when a refresh fails", async () => {
+  let loaded = false;
+  server.use(
+    http.get(docs, () => {
+      if (loaded) return failure("Unavailable", 503);
+      loaded = true;
+      return ok([{ ...metadata, id: "record", created_at: "2026-01-01" }]);
+    }),
+    http.post(docs + "/presign-upload", () => ok({ ...slot, upload_url: storage })),
+    http.put(storage, () => ok({})),
+    http.post(docs, () => ok({ id: "second" })),
+  );
+  const user = page(<DocumentsCard ownerType="claim" ownerId="test" />, "customer");
+  await screen.findByRole("cell", { name: metadata.file_name });
+  await user.selectOptions(field("Document type"), "repair_estimate");
+  const file = new File(["abc"], "second.txt", { type: metadata.mime_type });
+  if (!file.arrayBuffer) file.arrayBuffer = async () => new TextEncoder().encode("abc").buffer;
+  await user.upload(field("File"), file);
+  expect(await screen.findByText(/may be out of date/)).toBeVisible();
+  expect(screen.getByRole("cell", { name: metadata.file_name })).toBeVisible();
+});

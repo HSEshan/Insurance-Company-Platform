@@ -22,7 +22,7 @@ export function NotificationBell() {
     refetchInterval: 30_000,
   });
 
-  const { data: recent = [] } = useQuery({
+  const { data: recent = [], isPending, isError } = useQuery({
     queryKey: ["notifications", "recent"],
     enabled: open,
     queryFn: async () => {
@@ -96,7 +96,17 @@ export function NotificationBell() {
             </Link>
           </div>
           <ul className="max-h-80 overflow-y-auto">
-            {recent.length === 0 && (
+            {isError && (
+              <li role="alert" className="px-3 py-6 text-center text-sm text-red-600">
+                Failed to load notifications.
+              </li>
+            )}
+            {isPending && (
+              <li className="px-3 py-6 text-center text-sm text-slate-500">
+                Loading notifications...
+              </li>
+            )}
+            {!isPending && !isError && recent.length === 0 && (
               <li className="px-3 py-6 text-center text-sm text-slate-500">
                 No notifications yet.
               </li>

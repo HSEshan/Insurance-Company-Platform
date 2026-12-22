@@ -1,4 +1,5 @@
-import { screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, it } from "vitest";
 import { button, ok, page } from "../../test/page";
@@ -53,4 +54,25 @@ describe("NotificationBell", () => {
     expect(ids).toEqual(["new"]);
     expect(button(/Claim update/)).toBeVisible();
   });
+});
+
+it("distinguishes a failed recent list from an empty inbox", async () => {
+  const { user } = setup(1);
+  server.use(http.get(endpoint, () => new Response(null, { status: 503 })));
+  await user.click(button("Notifications"));
+  expect(await screen.findByText("Failed to load notifications.")).toBeVisible();
+  expect(screen.queryByText("No notifications yet.")).toBeNull();
+});
+
+it("does not report an empty list while the first request is paused offline", async () => {
+  onlineManager.setOnline(false);
+  try {
+    const user = page(<NotificationBell />, "customer");
+    await user.click(button("Notifications"));
+    expect(screen.queryByText("No notifications yet.")).toBeNull();
+    expect(screen.getByText(/Loading/)).toBeVisible();
+  } finally {
+    cleanup();
+    onlineManager.setOnline(true);
+  }
 });

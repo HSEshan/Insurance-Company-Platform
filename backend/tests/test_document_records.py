@@ -128,7 +128,7 @@ async def test_cannot_claim_an_object_outside_own_prefix(store: FakeStore, key_f
 async def test_missing_upload_is_refused(store: FakeStore) -> None:
     me = make_user(UserRole.customer)
     mine = customer_profile(me.id)
-    db = FakeSession(mine)
+    db = FakeSession(mine, None)
     with pytest.raises(AppError) as exc:
         await document_service.record_document(db, me, payload(mine))
     assert exc.value.code == "UPLOAD_NOT_FOUND"
@@ -140,7 +140,7 @@ async def test_oversized_object_is_deleted_even_if_client_lied(store: FakeStore)
     mine = customer_profile(me.id)
     body = payload(mine, file_size_bytes=100)
     store.sizes[(BUCKET, body.storage_key)] = settings.max_upload_size_bytes + 1
-    db = FakeSession(mine)
+    db = FakeSession(mine, None)
     with pytest.raises(AppError) as exc:
         await document_service.record_document(db, me, body)
     assert exc.value.code == "FILE_TOO_LARGE"
@@ -153,7 +153,7 @@ async def test_recorded_size_comes_from_the_object_store(store: FakeStore) -> No
     mine = customer_profile(me.id)
     body = payload(mine, file_size_bytes=1)
     store.sizes[(BUCKET, body.storage_key)] = 4096
-    db = FakeSession(mine)
+    db = FakeSession(mine, None)
 
     doc = await document_service.record_document(db, me, body)
 
@@ -174,7 +174,7 @@ async def test_record_enforces_the_upload_type_allowlist(
     mine = customer_profile(me.id)
     body = payload(mine, mime_type=mime_type, file_name="invoice.exe")
     store.sizes[(BUCKET, body.storage_key)] = 2048
-    db = FakeSession(mine)
+    db = FakeSession(mine, None)
     with pytest.raises(AppError) as exc:
         await document_service.record_document(db, me, body)
     assert exc.value.code == "UNSUPPORTED_MEDIA_TYPE"
@@ -188,7 +188,7 @@ async def test_upload_is_audited(store: FakeStore) -> None:
     mine = customer_profile(me.id)
     body = payload(mine)
     store.sizes[(BUCKET, body.storage_key)] = 2048
-    db = FakeSession(mine)
+    db = FakeSession(mine, None)
     await document_service.record_document(db, me, body)
     audit = next(o for o in db.added if getattr(o, "action", None) == "document.uploaded")
     assert audit.actor_id == me.id
@@ -278,7 +278,7 @@ async def test_manager_deletes_verified_document_with_audit_then_object(
     manager = make_user(UserRole.manager)
     profile = customer_profile()
     doc = make_document(profile, verified=True)
-    db = DeletingSession(doc, profile)
+    db = DeletingSession(doc, profile, None)
 
     await document_service.delete_document(db, doc.id, manager)
 
@@ -288,3 +288,38 @@ async def test_manager_deletes_verified_document_with_audit_then_object(
     audit = next(o for o in db.added if getattr(o, "action", None) == "document.deleted")
     assert audit.actor_id == manager.id
     assert audit.old_value["is_verified"] is True
+
+
+async def test_registration_retry_cannot_create_a_second_reference(store: FakeStore) -> None:
+    me = make_user(UserRole.customer)
+    mine = customer_profile(me.id)
+    body = payload(mine)
+    store.sizes[(BUCKET, body.storage_key)] = 1
+    first = await document_service.record_document(FakeSession(mine, None), me, body)
+    retry = FakeSession(mine, first.id)
+    with pytest.raises(AppError) as exc:
+        await document_service.record_document(retry, me, body)
+    assert exc.value.status_code == 409
+    assert retry.added == [] and store.removed == []
+
+
+async def test_delete_preserves_object_still_referenced_after_commit(store: FakeStore) -> None:
+    profile = customer_profile()
+    doc = make_document(profile)
+    db = DeletingSession(doc, profile, uuid.uuid4())
+    await document_service.delete_document(db, doc.id, make_user(UserRole.manager))
+    assert db.deleted == [doc]
+    assert store.removed == []
+
+
+async def test_empty_put_cannot_bypass_positive_presign_size(store: FakeStore) -> None:
+    me = make_user(UserRole.customer)
+    mine = customer_profile(me.id)
+    body = payload(mine, file_size_bytes=1)
+    store.sizes[(BUCKET, body.storage_key)] = 0
+    db = FakeSession(mine, None)
+    with pytest.raises(AppError) as exc:
+        await document_service.record_document(db, me, body)
+    assert exc.value.status_code == 422
+    assert db.added == []
+    assert store.removed == [(BUCKET, body.storage_key)]

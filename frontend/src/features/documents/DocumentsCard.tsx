@@ -104,7 +104,7 @@ export function DocumentsCard({
 
   const queryKey = ["documents", ownerType, ownerId];
 
-  const { data: documents, isLoading } = useQuery({
+  const { data: documents, isPending, isError } = useQuery({
     queryKey,
     enabled: !!ownerId,
     queryFn: async () => {
@@ -207,14 +207,26 @@ export function DocumentsCard({
     <Card className="space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
-        <span className="text-xs text-slate-500">
-          {documents?.length ?? 0} file{documents?.length === 1 ? "" : "s"}
-        </span>
+        {documents && (
+          <span className="text-xs text-slate-500">
+            {documents.length} file{documents.length === 1 ? "" : "s"}
+          </span>
+        )}
       </div>
 
       {error && <Alert message={error} />}
 
-      {isLoading ? (
+      {isError && (
+        <Alert
+          message={
+            documents
+              ? "Failed to refresh documents. This list may be out of date."
+              : "Failed to load documents."
+          }
+        />
+      )}
+
+      {isError && !documents ? null : isPending ? (
         <p className="text-sm text-slate-500">Loading documents…</p>
       ) : documents && documents.length > 0 ? (
         <div className="overflow-x-auto">

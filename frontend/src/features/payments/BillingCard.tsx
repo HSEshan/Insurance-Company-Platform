@@ -46,14 +46,16 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 interface BillingCardProps {
+  postPayment?: ReturnType<typeof useIdempotentPost>;
   policyId: string;
   schedules: PremiumSchedule[];
 }
 
-export function BillingCard({ policyId, schedules }: BillingCardProps) {
+export function BillingCard({ policyId, schedules, postPayment }: BillingCardProps) {
   const role = useAuthStore((s) => s.user?.role);
   const qc = useQueryClient();
-  const post = useIdempotentPost();
+  const localPost = useIdempotentPost();
+  const post = postPayment ?? localPost;
   const [error, setError] = useState<string | null>(null);
   const [openInstallment, setOpenInstallment] = useState<string | null>(null);
   const [amount, setAmount] = useState("");

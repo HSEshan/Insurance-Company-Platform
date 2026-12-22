@@ -116,3 +116,39 @@ describe("PolicyDetailPage", () => {
     expect(screen.queryByRole("button", { name: /Reinstate|Cancel policy/ })).toBeNull();
   });
 });
+
+it("reuses a partial payment key after switching between cached policies", async () => {
+  const keys: (string | null)[] = [];
+  server.use(
+    http.get(API + "/policies/:id", ({ params }) => ok({
+      ...policy, id: params.id, policy_number: params.id, status: "active",
+      premium_schedules: [{
+        id: params.id + "-due", due_date: "2026-01-01", amount_due: "100",
+        amount_paid: "0", balance: "100", status: "due",
+      }],
+    })),
+    http.get(API + "/policies/:id/endorsements", () => ok([])),
+    http.get(API + "/policies/:id/payments", () => ok([])),
+    http.get(API + "/documents", () => ok([])),
+    http.post(API + "/payments", ({ request }) => {
+      keys.push(request.headers.get("Idempotency-Key"));
+      return failure("Response lost", 503);
+    }),
+  );
+  const user = page(<><Link to="/policies/A">Open A</Link>
+    <Link to="/policies/B">Open B</Link><PolicyDetailPage /></>,
+    "agent", "/policies/:id", "/policies/B");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await screen.findByRole("heading", { name: "B" });
+    await user.click(screen.getByText("Open A"));
+    await screen.findByRole("heading", { name: "A" });
+    await user.click(button("Record payment"));
+    await user.clear(field("Amount"));
+    await user.type(field("Amount"), "25");
+    await user.click(button("Record payment"));
+    await screen.findByText("Response lost");
+    await user.click(screen.getByText("Open B"));
+  }
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0], keys[0]]);
+});

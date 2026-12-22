@@ -806,3 +806,25 @@ async def test_decline_audit_status() -> None:
         auto_payload(cust.id, dui_count=1, at_fault_claims_3yr=3),
     )
     assert db.added_of(AuditLog)[0].new_value["status"] == "rejected"
+
+
+async def test_edit_that_declines_a_quote_is_audited() -> None:
+    cust = make_customer()
+    db = MemoryDB(cust)
+    quote = await quote_service.create_quote(
+        db,
+        make_user(UserRole.agent),
+        QuoteCreate(
+            customer_id=cust.id,
+            policy_type=PolicyType.life,
+            effective_date=TODAY,
+            life_rating=life_rating(age=76),
+            life_details=life_details(),
+        ),
+    )
+    await quote_service.update_quote(
+        db, quote.id, QuoteUpdate(life_rating=life_rating(age=76, coverage_amount="500001"))
+    )
+    audit = db.added_of(AuditLog)[-1]
+    assert audit.old_value["status"] == "draft"
+    assert audit.new_value["status"] == "rejected"

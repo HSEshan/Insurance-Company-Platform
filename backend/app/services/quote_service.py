@@ -248,6 +248,7 @@ async def update_quote(
             status_code=409,
         )
 
+    old_status = quote.status.value
     old_premium = quote.quoted_premium
     data = payload.model_dump(exclude_unset=True)
     if "effective_date" in data:
@@ -284,8 +285,9 @@ async def update_quote(
         entity_type="quote",
         entity_id=quote.id,
         actor=actor,
-        old_value={"quoted_premium": _money(old_premium)},
+        old_value={"status": old_status, "quoted_premium": _money(old_premium)},
         new_value={
+            "status": quote.status.value,
             "fields": sorted(data),
             "quoted_premium": _money(quote.quoted_premium),
         },

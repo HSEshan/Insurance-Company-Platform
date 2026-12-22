@@ -12,6 +12,7 @@ import {
   Select,
 } from "../../components/ui";
 import { DocumentsCard } from "../documents/DocumentsCard";
+import { useIdempotentPost } from "../../lib/useIdempotentPost";
 import { BillingCard } from "../payments/BillingCard";
 import { useAuthStore } from "../../stores/authStore";
 import type {
@@ -44,10 +45,15 @@ const ENDORSEMENT_TYPES: EndorsementType[] = [
 
 export function PolicyDetailPage() {
   const { id } = useParams<{ id: string }>();
-  return <PolicyDetail key={id} id={id} />;
+  // Reset the form on navigation, but retain unresolved payment attempts.
+  const postPayment = useIdempotentPost(id);
+  return <PolicyDetail key={id} id={id} postPayment={postPayment} />;
 }
 
-function PolicyDetail({ id }: { id: string | undefined }) {
+function PolicyDetail({ id, postPayment }: {
+  id: string | undefined;
+  postPayment: ReturnType<typeof useIdempotentPost>;
+}) {
   const role = useAuthStore((s) => s.user?.role);
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -225,7 +231,7 @@ function PolicyDetail({ id }: { id: string | undefined }) {
         </Card>
       )}
 
-      <BillingCard policyId={policy.id} schedules={policy.premium_schedules} />
+      <BillingCard postPayment={postPayment} policyId={policy.id} schedules={policy.premium_schedules} />
 
       <DocumentsCard ownerType="policy" ownerId={policy.id} />
 

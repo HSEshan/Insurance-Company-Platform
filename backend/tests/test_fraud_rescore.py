@@ -183,11 +183,25 @@ async def test_rescore_adds_contact_signal_note_and_audit() -> None:
     assert note.body.startswith(FRAUD_NOTE_PREFIX)
     assert note.note_type == ClaimNoteType.system
     assert note.is_visible_to_customer is False
-    (entry,) = db.of(AuditLog)
+    [created, entry] = db.of(AuditLog)
+    assert created.entity_type == "claim_note" and created.entity_id == note.id
+    assert created.actor_id is None and created.actor_role is None
+    assert note.body not in str(created.new_value)
     assert entry.action == "claim.fraud_rescored"
     assert entry.old_value == {"fraud_score": "0.000", "fraud_flag": False}
     assert entry.new_value == {"fraud_score": "0.150", "fraud_flag": False}
     assert db.commits == 1
+
+
+async def test_unchanged_high_damage_signal_is_not_rewritten():
+    claim, policy, customer = _fixture(
+        estimated_damage=Decimal("50000"), fraud_score=Decimal("0.2")
+    )
+    note = ClaimNote(id=uuid.uuid4(), claim_id=claim.id, note_type=ClaimNoteType.system,
+                     body=FRAUD_NOTE_PREFIX + "High estimated damage (\u2265 $50,000)")
+    db = QueueSession(claim, policy, customer, 0, note)
+    await rescore_claim_fraud(db, claim.id)
+    assert db.added == []
 
 
 async def test_rescore_is_idempotent() -> None:
@@ -222,6 +236,7 @@ async def test_rescore_updates_existing_sync_note() -> None:
         incident_date=date(2026, 11, 1), fraud_score=Decimal("0.200")
     )
     note = ClaimNote(
+        id=uuid.uuid4(),
         claim_id=claim.id,
         note_type=ClaimNoteType.system,
         body=FRAUD_NOTE_PREFIX + "Incident reported more than 14 days after occurrence",
@@ -239,6 +254,11 @@ async def test_rescore_updates_existing_sync_note() -> None:
 
     assert result is not None and result.score == Decimal("0.350")
     assert db.of(ClaimNote) == []
+    [updated] = [a for a in db.of(AuditLog) if a.entity_type == "claim_note"]
+    assert updated.entity_id == note.id
+    assert "body" in updated.new_value["fields"]
+    assert updated.old_value["signal_count"] == 1 and updated.new_value["signal_count"] == 2
+    assert "14 days" not in str((updated.old_value, updated.new_value))
     assert "14 days" in note.body and "phone or address" in note.body
 
 

@@ -100,6 +100,14 @@ async def create_customer(
         actor=actor,
         new_value={"fields": sorted(payload.model_dump(exclude_unset=True))},
     )
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="user.created",
+        entity_type="user",
+        entity_id=user.id,
+        new_value={"role": user.role.value, "customer_id": customer.id},
+    )
     await db.commit()
 
     return await get_customer(db, customer.id)

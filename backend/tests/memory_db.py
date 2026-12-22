@@ -101,6 +101,9 @@ class _Result:
     def all(self) -> list[Any]:
         return list(self._rows)
 
+    def scalars(self) -> _Result:
+        return self
+
     def first(self) -> Any:
         return self._rows[0] if self._rows else None
 
@@ -183,6 +186,9 @@ class MemoryDB:
             for row in hit:
                 for column, value in stmt._values.items():
                     setattr(row, column.key, _literal(value))
+            if stmt._returning:
+                [column] = stmt._returning
+                return _Result([getattr(row, column.key) for row in hit])
             return _Result(hit)
         if isinstance(stmt, Select):
             return _Result(self._select(stmt))

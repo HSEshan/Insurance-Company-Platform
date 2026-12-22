@@ -166,6 +166,15 @@ async def bind_quote(
         )
     if quote.expiry_date and quote.expiry_date < business_today():
         quote.status = QuoteStatus.expired
+        await audit_service.record(
+            db,
+            actor=actor,
+            action="quote.expired",
+            entity_type="quote",
+            entity_id=quote.id,
+            old_value={"status": QuoteStatus.approved.value},
+            new_value={"status": quote.status.value},
+        )
         await db.commit()
         raise AppError("Quote has expired.", code="QUOTE_EXPIRED", status_code=409)
     if quote.quoted_premium is None or quote.effective_date is None:
@@ -205,6 +214,28 @@ async def bind_quote(
     await _create_premium_schedules(db, policy)
 
     quote.status = QuoteStatus.bound
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="quote.bound",
+        entity_type="quote",
+        entity_id=quote.id,
+        old_value={"status": QuoteStatus.approved.value},
+        new_value={"status": quote.status.value, "policy_id": policy.id},
+    )
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="policy.bound",
+        entity_type="policy",
+        entity_id=policy.id,
+        new_value={
+            "status": policy.status.value,
+            "policy_number": policy.policy_number,
+            "annual_premium": str(policy.annual_premium),
+            "quote_id": quote.id,
+        },
+    )
     notif = await notification_service.notify_customer(
         db,
         policy.customer_id,

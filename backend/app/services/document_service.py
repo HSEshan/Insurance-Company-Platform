@@ -275,6 +275,7 @@ async def store_generated_document(
     key = build_storage_key(owner_type, owner_id, file_name)
     await storage.put_object(bucket, key, content, mime_type)
 
+    actor = await db.scalar(select(User).where(User.id == actor_id)) if actor_id else None
     if replace_existing:
         # A declaration page supersedes any earlier one, so drop the old rows
         # (and their objects) rather than accumulating near-duplicates.
@@ -291,6 +292,19 @@ async def store_generated_document(
         )
         stale = [(d.storage_bucket, d.storage_key) for d in superseded]
         for old in superseded:
+            await audit_service.record(
+                db,
+                actor=actor,
+                action="document.deleted",
+                entity_type="document",
+                entity_id=old.id,
+                old_value={
+                    "owner_type": old.owner_type.value,
+                    "owner_id": old.owner_id,
+                    "document_type": old.document_type.value,
+                    "is_verified": old.is_verified,
+                },
+            )
             await db.delete(old)
     else:
         stale = []
@@ -310,6 +324,20 @@ async def store_generated_document(
         verified_by=actor_id,
     )
     db.add(document)
+    await db.flush()
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="document.uploaded",
+        entity_type="document",
+        entity_id=document.id,
+        new_value={
+            "owner_type": owner_type.value,
+            "owner_id": owner_id,
+            "document_type": document_type.value,
+            "is_verified": document.is_verified,
+        },
+    )
     await db.commit()
     await db.refresh(document)
 

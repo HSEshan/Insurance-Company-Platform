@@ -262,6 +262,24 @@ async def _prior_claims_count(
     return int(count or 0)
 
 
+async def _insert_note(db: AsyncSession, actor: User | None, note: ClaimNote) -> ClaimNote:
+    note.id = uuid.uuid4()
+    db.add(note)
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="claim_note.created",
+        entity_type="claim_note",
+        entity_id=note.id,
+        new_value={
+            "claim_id": note.claim_id,
+            "note_type": note.note_type.value,
+            "is_visible_to_customer": note.is_visible_to_customer,
+        },
+    )
+    return note
+
+
 async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> Claim:
     policy = await db.scalar(select(Policy).where(Policy.id == payload.policy_id))
     if policy is None:
@@ -359,14 +377,16 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
     )
 
     if signals:
-        db.add(
+        await _insert_note(
+            db,
+            actor,
             ClaimNote(
                 claim_id=claim.id,
                 author_id=None,
                 note_type=ClaimNoteType.system,
                 body=FRAUD_NOTE_PREFIX + "; ".join(signals),
                 is_visible_to_customer=False,
-            )
+            ),
         )
 
     notif = await notification_service.notify_customer(
@@ -536,16 +556,32 @@ async def rescore_claim_fraud(
     body = FRAUD_NOTE_PREFIX + ("; ".join(signals) if signals else "none")
     if note is not None:
         if note.body != body:
+            previous = note.body.removeprefix(FRAUD_NOTE_PREFIX)
+            old_count = 0 if previous in ("", "none") else len(previous.split("; "))
             note.body = body
+            await audit_service.record(
+                db,
+                action="claim_note.updated",
+                entity_type="claim_note",
+                entity_id=note.id,
+                old_value={"claim_id": claim.id, "signal_count": old_count},
+                new_value={
+                    "claim_id": claim.id,
+                    "signal_count": len(signals),
+                    "fields": ["body"],
+                },
+            )
     elif signals:
-        db.add(
+        await _insert_note(
+            db,
+            None,
             ClaimNote(
                 claim_id=claim.id,
                 author_id=None,
                 note_type=ClaimNoteType.system,
                 body=body,
                 is_visible_to_customer=False,
-            )
+            ),
         )
 
     if changed:
@@ -675,14 +711,16 @@ async def request_info(
         )
     _assert_adjuster_or_manager(claim, actor)
     await _change_status(db, claim, actor, ClaimStatus.info_requested)
-    db.add(
+    await _insert_note(
+        db,
+        actor,
         ClaimNote(
             claim_id=claim.id,
             author_id=actor.id,
             note_type=ClaimNoteType.customer_facing,
             body=message,
             is_visible_to_customer=True,
-        )
+        ),
     )
     notif = await notification_service.notify_customer(
         db,
@@ -779,14 +817,16 @@ async def reject_claim(
     _assert_adjuster_or_manager(claim, actor)
     old_status = claim.status.value
     claim.status = ClaimStatus.rejected
-    db.add(
+    await _insert_note(
+        db,
+        actor,
         ClaimNote(
             claim_id=claim.id,
             author_id=actor.id,
             note_type=ClaimNoteType.customer_facing,
             body=f"Claim rejected: {payload.reason}",
             is_visible_to_customer=True,
-        )
+        ),
     )
     event = await audit_service.record(
         db,
@@ -828,14 +868,16 @@ async def dispute_claim(
             status_code=409,
         )
     await _change_status(db, claim, actor, ClaimStatus.disputed)
-    db.add(
+    await _insert_note(
+        db,
+        actor,
         ClaimNote(
             claim_id=claim.id,
             author_id=actor.id,
             note_type=ClaimNoteType.customer_facing,
             body=f"Customer dispute: {reason}",
             is_visible_to_customer=True,
-        )
+        ),
     )
     emails = await notification_service.notify_staff(
         db,
@@ -904,14 +946,16 @@ async def resolve_dispute(
         old_value={"status": old_status},
         new_value=new_value,
     )
-    db.add(
+    await _insert_note(
+        db,
+        actor,
         ClaimNote(
             claim_id=claim.id,
             author_id=actor.id,
             note_type=ClaimNoteType.system,
             body=body,
             is_visible_to_customer=True,
-        )
+        ),
     )
     notif_type = (
         NotificationType.claim_rejected
@@ -961,27 +1005,42 @@ async def pay_claim(db: AsyncSession, claim_id: uuid.UUID, actor: User) -> Claim
             "reference_number": f"PAY-{claim.claim_number}",
         },
     )
-    db.add(
-        Payment(
-            claim_id=claim.id,
-            customer_id=claim.customer_id,
-            payment_type=PaymentType.claim_payout,
-            amount=claim.approved_amount,
-            status=PaymentStatus.completed,
-            processed_at=datetime.now(UTC),
-            notes=f"Payout for {claim.claim_number}",
-            created_by=actor.id,
-            reference_number=f"PAY-{claim.claim_number}",
-        )
+    payment = Payment(
+        id=uuid.uuid4(),
+        claim_id=claim.id,
+        customer_id=claim.customer_id,
+        payment_type=PaymentType.claim_payout,
+        amount=claim.approved_amount,
+        status=PaymentStatus.completed,
+        processed_at=datetime.now(UTC),
+        notes=f"Payout for {claim.claim_number}",
+        created_by=actor.id,
+        reference_number=f"PAY-{claim.claim_number}",
     )
-    db.add(
+    db.add(payment)
+    await audit_service.record(
+        db,
+        actor=actor,
+        action="payment.recorded",
+        entity_type="payment",
+        entity_id=payment.id,
+        new_value={
+            "claim_id": claim.id,
+            "payment_type": payment.payment_type.value,
+            "status": payment.status.value,
+            "amount": str(payment.amount),
+        },
+    )
+    await _insert_note(
+        db,
+        actor,
         ClaimNote(
             claim_id=claim.id,
             author_id=actor.id,
             note_type=ClaimNoteType.system,
             body=f"Payout of ${claim.approved_amount} recorded.",
             is_visible_to_customer=True,
-        )
+        ),
     )
     notif = await notification_service.notify_customer(
         db,
@@ -1043,7 +1102,7 @@ async def add_note(
         body=payload.body,
         is_visible_to_customer=visible,
     )
-    db.add(note)
+    await _insert_note(db, actor, note)
     if (
         claim.status == ClaimStatus.assigned
         and payload.note_type == ClaimNoteType.investigation

@@ -393,7 +393,8 @@ async def test_customer_create_and_update_are_audited_without_values(
         db, existing.id, CustomerUpdate(city="Springfield"), actor=agent
     )
 
-    created, updated = recorded
+    created, account, updated = recorded
+    assert account["entity_type"] == "user"
     assert created["action"] == "customer.created"
     assert created["entity_type"] == "customer" and created["actor"] is agent
     assert "ssn" in created["new_value"]["fields"]

@@ -397,8 +397,24 @@ async def test_an_expired_quote_is_marked_expired_and_refused(monkeypatch) -> No
         await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
     assert exc.value.code == "QUOTE_EXPIRED"
     assert quote.status == QuoteStatus.expired
+    [event] = audits(db)
+    assert event.entity_id == quote.id and event.new_value == {"status": "expired"}
+    assert event.old_value == {"status": "approved"}
     assert db.commits == 1  # the expiry is persisted even though the bind fails
     assert db.rows(Policy) == []
+
+
+@pytest.mark.parametrize("entity", ["policy", "quote"])
+async def test_bind_events(entity):
+    quote = make_quote()
+    db = MemoryDB(quote)
+    agent = make_user(UserRole.agent)
+    policy = await policy_service.bind_quote(db, quote.id, agent)
+    [event] = [e for e in audits(db) if e.entity_type == entity]
+    assert (event.actor_id, event.actor_role) == (agent.id, agent.role)
+    assert event.entity_id == (policy.id if entity == "policy" else quote.id)
+    assert event.new_value["status"] == ("active" if entity == "policy" else "bound")
+    assert db.commits == 1
 
 
 async def test_a_quote_expiring_today_still_binds() -> None:

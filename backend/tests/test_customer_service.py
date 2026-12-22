@@ -135,7 +135,10 @@ async def test_create_customer_stores_a_customer_user_with_encrypted_ssn() -> No
     assert customer.city == "Austin"
     assert db.commits == 1
 
-    (entry,) = db.rows(AuditLog)
+    [entry, account] = db.rows(AuditLog)
+    assert account.entity_type == "user" and account.entity_id == user.id
+    assert account.actor_id == agent.id and account.actor_role == agent.role
+    assert account.new_value == {"role": "customer", "customer_id": str(customer.id)}
     assert entry.action == "customer.created" and entry.entity_id == customer.id
     assert entry.actor_id == agent.id
     assert entry.new_value == {"fields": sorted(new_customer().model_dump(exclude_unset=True))}

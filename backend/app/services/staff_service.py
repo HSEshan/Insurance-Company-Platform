@@ -187,6 +187,7 @@ async def _resolve_reassign_target(
 
 async def _reassign_open_work(
     db: AsyncSession,
+    actor: User,
     user: User,
     *,
     reassign_agent_id: uuid.UUID | None,
@@ -224,14 +225,25 @@ async def _reassign_open_work(
             .order_by(Policy.id)
             .with_for_update(key_share=True)
         )
-        await db.execute(
+        moved = await db.execute(
             update(Policy)
             .where(
                 Policy.agent_id == user.id,
                 Policy.status.in_(ACTIVE_BOOK_STATUSES),
             )
             .values(agent_id=reassign_agent_id)
+            .returning(Policy.id)
         )
+        for entity_id in moved.scalars():
+            await audit_service.record(
+                db,
+                actor=actor,
+                action="policy.reassigned",
+                entity_type="policy",
+                entity_id=entity_id,
+                old_value={"agent_id": user.id},
+                new_value={"agent_id": reassign_agent_id},
+            )
 
     if work.requires_adjuster_reassign:
         if reassign_adjuster_id is None:
@@ -253,14 +265,25 @@ async def _reassign_open_work(
             expected_role=UserRole.adjuster,
             label="adjuster",
         )
-        await db.execute(
+        moved = await db.execute(
             update(Claim)
             .where(
                 Claim.adjuster_id == user.id,
                 Claim.status.in_(OPEN_CLAIM_STATUSES),
             )
             .values(adjuster_id=reassign_adjuster_id)
+            .returning(Claim.id)
         )
+        for entity_id in moved.scalars():
+            await audit_service.record(
+                db,
+                actor=actor,
+                action="claim.reassigned",
+                entity_type="claim",
+                entity_id=entity_id,
+                old_value={"adjuster_id": user.id},
+                new_value={"adjuster_id": reassign_adjuster_id},
+            )
 
 
 async def create_staff(
@@ -394,6 +417,7 @@ async def update_staff(
             )
             await _reassign_open_work(
                 db,
+                actor,
                 user,
                 reassign_agent_id=payload.reassign_agent_id,
                 reassign_adjuster_id=payload.reassign_adjuster_id,
@@ -455,6 +479,7 @@ async def deactivate_staff(
     work = await open_work(db, user)
     await _reassign_open_work(
         db,
+        actor,
         user,
         reassign_agent_id=payload.reassign_agent_id,
         reassign_adjuster_id=payload.reassign_adjuster_id,

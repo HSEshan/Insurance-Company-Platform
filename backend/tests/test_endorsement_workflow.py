@@ -378,6 +378,20 @@ async def test_endorsement_approval_is_audited() -> None:
     pol = make_policy()
     end = make_endorsement(pol, impact=Decimal("50"))
     db = MemoryDB(pol, end)
+    agent = make_user(UserRole.agent)
+    await endorsement_service.approve_endorsement(db, pol.id, end.id, agent)
+    [approval, change] = db.added_of(AuditLog)
+    assert approval.action == "endorsement.approved"
+    assert change.entity_type == "policy" and change.entity_id == pol.id
+    assert change.actor_id == agent.id and change.actor_role == agent.role
+    assert change.old_value == {"annual_premium": "1200.00"}
+    assert change.new_value == {"annual_premium": "1250.00"}
+
+
+async def test_zero_impact_only_audits_endorsement():
+    pol = make_policy()
+    end = make_endorsement(pol, impact=Decimal("0"))
+    db = MemoryDB(pol, end)
     await endorsement_service.approve_endorsement(
         db, pol.id, end.id, make_user(UserRole.agent)
     )
@@ -437,7 +451,7 @@ async def test_approval_audit_records_old_and_new_premium() -> None:
     await endorsement_service.approve_endorsement(
         db, pol.id, end.id, make_user(UserRole.agent)
     )
-    (row,) = db.added_of(AuditLog)
+    [row] = [e for e in db.added_of(AuditLog) if e.entity_type == "endorsement"]
     assert row.old_value == {"status": "pending", "annual_premium": "1200.00"}
     assert row.new_value["annual_premium"] == "1250.00"
 

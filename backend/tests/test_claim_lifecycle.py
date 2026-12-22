@@ -224,15 +224,23 @@ async def test_customer_files_on_own_policy_and_claim_is_bound_to_policy_owner()
 async def test_risky_submission_is_flagged_with_an_internal_note() -> None:
     policy = make_policy(effective=date.today() - timedelta(days=5))
     db = FakeSession(policy, 3)  # policy, then 3 prior claims in 12 months
+
+    async def flush():
+        for row in db.added:
+            row.id = row.id or uuid.uuid4()
+
+    db.flush = flush
+    agent = make_user(UserRole.agent)
     claim = await claim_service.submit_claim(
         db,
-        make_user(UserRole.agent),
+        agent,
         claim_payload(
             policy,
             incident_date=date.today() - timedelta(days=1),
             estimated_damage=Decimal("75000"),
         ),
     )
+    assert_note_event(db, agent)
     assert claim.fraud_flag is True
     notes = [o for o in db.added if isinstance(o, ClaimNote)]
     assert len(notes) == 1
@@ -340,6 +348,9 @@ async def test_rejection_leaves_customer_visible_reason_and_audit() -> None:
     assert note.is_visible_to_customer is True
     assert "Pre-existing damage" in note.body
     assert "claim.rejected" in _actions(db)
+    assert_note_event(db, adjuster)
+    rejection = next(o for o in db.added if getattr(o, "action", "") == "claim.rejected")
+    assert rejection.new_value == {"status": "rejected", "reason": "Pre-existing damage"}
 
 
 # --------------------------------------------------------------------------- #
@@ -360,13 +371,28 @@ async def test_customer_disputes_own_rejected_claim() -> None:
     db = FakeSession(claim, Customer(id=claim.customer_id, user_id=me.id))
     await claim_service.dispute_claim(db, claim.id, me, "The damage is new.")
     assert claim.status == ClaimStatus.disputed
+    assert_note_event(db, me)
     assert_transition(db, claim, me, ClaimStatus.rejected, ClaimStatus.disputed)
+
+
+def assert_note_event(db, actor):
+    [note] = [o for o in db.added if isinstance(o, ClaimNote)]
+    [event] = [
+        o for o in db.added if isinstance(o, AuditLog) and o.entity_type == "claim_note"
+    ]
+    assert event.entity_id == note.id and note.id is not None
+    assert (event.actor_id, event.actor_role) == (actor.id, actor.role)
+    assert event.new_value == {
+        "claim_id": str(note.claim_id),
+        "note_type": note.note_type.value,
+        "is_visible_to_customer": note.is_visible_to_customer,
+    }
 
 
 def assert_transition(db, claim, actor, before, after):
     assert db.commits == 1
     assert claim.status == after
-    events = [row for row in db.added if isinstance(row, AuditLog)]
+    events = [o for o in db.added if isinstance(o, AuditLog) and o.entity_type == "claim"]
     assert len(events) == 1
     event = events[0]
     assert (event.entity_type, event.entity_id) == ("claim", claim.id)
@@ -400,6 +426,7 @@ async def test_request_info_audits_status_without_message(before):
     claim = make_claim(status=before, adjuster_id=actor.id)
     db = FakeSession(claim)
     await claim_service.request_info(db, claim.id, actor, "Provide the estimate.")
+    assert_note_event(db, actor)
     assert_transition(db, claim, actor, before, ClaimStatus.info_requested)
 
 
@@ -412,6 +439,7 @@ async def test_investigation_audits_each_entry_path(path):
     if path == "note":
         note = ClaimNoteCreate(body="Inspection", note_type=ClaimNoteType.investigation)
         await claim_service.add_note(db, claim.id, actor, note)
+        assert_note_event(db, actor)
     else:
         await claim_service.start_investigation(db, claim.id, actor)
     assert_transition(db, claim, actor, before, ClaimStatus.investigating)
@@ -493,6 +521,7 @@ async def test_dispute_resolution_is_audited(uphold: bool) -> None:
             uphold_rejection=uphold, approved_amount=None if uphold else Decimal("900")
         ),
     )
+    assert_note_event(db, manager)
     audit = next(o for o in db.added if getattr(o, "action", None) == "claim.dispute_resolved")
     assert audit.actor_id == manager.id
     assert audit.entity_id == claim.id
@@ -553,6 +582,10 @@ async def test_payout_records_exactly_the_approved_amount() -> None:
     payments = [o for o in db.added if isinstance(o, Payment)]
     assert len(payments) == 1
     payout = payments[0]
+    [event] = [o for o in db.added if isinstance(o, AuditLog) and o.entity_type == "payment"]
+    assert event.entity_id == payout.id and payout.id is not None
+    assert event.new_value["amount"] == "3150.75"
+    assert event.actor_id == manager.id and event.actor_role == manager.role
     assert payout.payment_type == PaymentType.claim_payout
     assert payout.amount == Decimal("3150.75")
     assert payout.status == PaymentStatus.completed
@@ -576,6 +609,7 @@ async def test_payout_writes_a_claim_paid_audit_row() -> None:
     assert len(rows) == 1
     audit = rows[0]
     assert audit.actor_id == manager.id
+    assert_note_event(db, manager)
     assert audit.entity_type == "claim" and audit.entity_id == claim.id
     assert audit.old_value == {"status": "approved"}
     assert audit.new_value == {

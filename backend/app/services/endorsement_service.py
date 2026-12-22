@@ -195,6 +195,16 @@ async def approve_endorsement(
             "premium_impact": _money(impact),
         },
     )
+    if old_premium != new_premium:
+        await audit_service.record(
+            db,
+            actor=actor,
+            action="policy.premium_changed",
+            entity_type="policy",
+            entity_id=policy.id,
+            old_value={"annual_premium": _money(old_premium)},
+            new_value={"annual_premium": _money(new_premium)},
+        )
     notif = await notification_service.notify_customer(
         db,
         policy.customer_id,

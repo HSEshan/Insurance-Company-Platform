@@ -456,7 +456,13 @@ async def test_agent_role_change_moves_only_the_live_book() -> None:
     # Closed business keeps its historical agent.
     assert all(p.agent_id == agent.id for p in history)
     assert someone_elses.agent_id == heir.id
-    (entry,) = audits(db)
+    moved = [e for e in audits(db) if e.entity_type == "policy"]
+    assert sorted(e.entity_id for e in moved) == sorted(p.id for p in live)
+    for event in moved:
+        assert event.actor_id == admin.id and event.actor_role == admin.role
+        assert event.old_value == {"agent_id": str(agent.id)}
+        assert event.new_value == {"agent_id": str(heir.id)}
+    [entry] = [e for e in audits(db) if e.entity_type == "user"]
     assert entry.action == "user.role_changed"
     assert entry.new_value["reassign_agent_id"] == str(heir.id)
     assert entry.new_value["reassign_adjuster_id"] is None
@@ -685,7 +691,11 @@ async def test_deactivation_hands_over_work_and_is_audited() -> None:
     assert user.is_active is False
     assert open_claim.adjuster_id == heir.id
     assert paid_claim.adjuster_id == adjuster.id
-    (entry,) = audits(db)
+    [moved, entry] = audits(db)
+    assert moved.entity_type == "claim" and moved.entity_id == open_claim.id
+    assert moved.actor_id == admin.id and moved.actor_role == admin.role
+    assert moved.old_value == {"adjuster_id": str(adjuster.id)}
+    assert moved.new_value == {"adjuster_id": str(heir.id)}
     assert entry.action == "user.deactivated"
     assert entry.old_value == {"is_active": True, "role": "adjuster"}
     assert entry.new_value["is_active"] is False

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { screen } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -26,6 +27,27 @@ async function openPolicy(role: UserRole, status: string, payments = vi.fn(() =>
 }
 
 describe("PolicyDetailPage", () => {
+  it("does not carry a cancellation into another policy", async () => {
+    server.use(
+      http.get(API + "/policies/:id", ({ params }) => ok({
+        ...policy, id: params.id, policy_number: params.id, status: "active",
+      })),
+      http.get(API + "/policies/:id/endorsements", () => ok([])),
+      http.get(API + "/policies/:id/payments", () => ok([])),
+      http.get(API + "/documents", () => ok([])),
+    );
+    const user = page(<><Link to="/policies/B">Switch</Link><PolicyDetailPage /></>,
+      "agent", "/policies/:id", "/policies/A");
+    await screen.findByRole("heading", { name: "A" });
+    await user.click(button(/Cancel policy/));
+    await user.type(field("Reason"), "Sold vehicle");
+    await user.click(screen.getByText("Switch"));
+    await screen.findByRole("heading", { name: "B" });
+    expect(screen.queryByRole("button", { name: "Confirm cancel" })).toBeNull();
+    await user.click(button(/Cancel policy/));
+    expect(field("Reason")).toHaveValue("");
+  });
+
   it("skips payment history for adjusters", async () => {
     const payments = vi.fn(() => ok([]));
     await openPolicy("adjuster", "active", payments);

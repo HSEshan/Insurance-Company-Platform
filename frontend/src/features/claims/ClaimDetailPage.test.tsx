@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { act, screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -38,6 +39,26 @@ const actions: Record<ClaimStatus, Partial<Record<UserRole, string[]>>> = {
 };
 
 describe("ClaimDetailPage", () => {
+  it("starts a different claim with empty approval and note fields", async () => {
+    server.use(
+      http.get(API + "/claims/:id", ({ params }) => ok({
+        id: params.id, claim_number: params.id, claim_type: "auto_collision",
+        status: "investigating", notes: [],
+      })),
+      http.get(API + "/documents", () => ok([])),
+    );
+    const user = page(<><Link to="/claims/B">Switch</Link><ClaimDetailPage /></>,
+      "adjuster", "/claims/:id", "/claims/A");
+    await screen.findByRole("heading", { name: "A" });
+    await user.type(field("Approve amount"), "1250");
+    await user.type(field("Add note"), "Claim A");
+    await user.click(screen.getByText("Switch"));
+    await screen.findByRole("heading", { name: "B" });
+    expect(field("Approve amount")).toHaveValue("");
+    expect(field("Add note")).toHaveValue("");
+    expect(button("Approve")).toBeDisabled();
+  });
+
   it("clears a saved note so it can't be filed twice, but keeps a refused one", async () => {
     let refuse = true;
     server.use(http.post(endpoint + "/notes", () => (refuse ? failure() : ok({}))));

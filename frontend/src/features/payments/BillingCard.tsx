@@ -66,7 +66,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
   const canViewPayments = canRecord || role === "customer";
   const canVoid = role === "manager" || role === "super_admin";
 
-  const { data: payments } = useQuery({
+  const history = useQuery({
     queryKey: ["policy-payments", policyId],
     enabled: canViewPayments && !!policyId,
     queryFn: async () => {
@@ -76,6 +76,8 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
       return res.data.data ?? [];
     },
   });
+
+  const payments = history.isError ? undefined : history.data;
 
   const refresh = () =>
     Promise.all([
@@ -193,6 +195,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
                     <td className="py-2 text-right">
                       {Number(s.balance) > 0 && s.status !== "waived" && (
                         <Button
+                          disabled={record.isPending}
                           variant="ghost"
                           className="px-2 py-1 text-xs"
                           onClick={() =>
@@ -221,6 +224,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
             <Field label="Amount" htmlFor="pay-amount">
               <Input
                 id="pay-amount"
+                disabled={record.isPending}
                 type="number"
                 step="0.01"
                 min="0.01"
@@ -232,6 +236,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
             <Field label="Method" htmlFor="pay-method">
               <Select
                 id="pay-method"
+                disabled={record.isPending}
                 value={method}
                 onChange={(e) => setMethod(e.target.value as PaymentMethod)}
               >
@@ -252,6 +257,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
             >
               <Input
                 id="pay-reference"
+                disabled={record.isPending}
                 required={METHODS_NEEDING_REFERENCE.includes(method)}
                 placeholder={
                   METHODS_NEEDING_REFERENCE.includes(method)
@@ -274,6 +280,7 @@ export function BillingCard({ policyId, schedules }: BillingCardProps) {
       {canViewPayments && (
         <Card className="space-y-4">
           <h3 className="text-sm font-semibold text-slate-800">Payment history</h3>
+          {history.isError && <Alert message="Could not load payment history." />}
           {payments && payments.length === 0 && (
             <p className="text-sm text-slate-500">No payments recorded yet.</p>
           )}

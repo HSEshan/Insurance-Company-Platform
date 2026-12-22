@@ -85,6 +85,10 @@ function ClaimLifecycleStrip({ status }: { status: Claim["status"] }) {
 
 export function ClaimDetailPage() {
   const { id } = useParams<{ id: string }>();
+  return <ClaimDetail key={id} id={id} />;
+}
+
+function ClaimDetail({ id }: { id: string | undefined }) {
   const role = useAuthStore((s) => s.user?.role);
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);

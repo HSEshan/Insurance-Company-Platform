@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { button, failure, field, ok, page } from "../../test/page";
@@ -30,6 +30,53 @@ function billing(role: UserRole) {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("BillingCard", () => {
+  it("prevents switching installments while a pending save can close the form", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    server.use(
+      http.get(history, () => ok([])),
+      http.post(API + "/payments", async () => { await pending; return ok({}); }),
+    );
+    const user = page(<BillingCard policyId="test" schedules={[
+      due, { ...due, id: "next", due_date: "2026-02-01" },
+    ]} />, "agent");
+    const [first, second] = screen.getAllByRole("button", { name: "Record payment" });
+    await user.click(first);
+    await user.click(screen.getAllByRole("button", { name: "Record payment" })[1]);
+    try {
+      await user.click(second);
+      expect(first).toHaveTextContent("Cancel");
+      expect(field("Amount")).toBeDisabled();
+    } finally {
+      finish();
+    }
+    await screen.findByText("No payments recorded yet.");
+    await waitFor(() => expect(second).toBeEnabled());
+    await user.click(second);
+    expect(second).toHaveTextContent("Cancel");
+  });
+
+  it("does not offer to void a stale payment when history refresh fails", async () => {
+    vi.spyOn(window, "prompt").mockReturnValue("Duplicate");
+    const user = billing("manager");
+    server.use(http.post(API + "/payments/entry/void", () => {
+      server.use(http.get(history, () => failure("Unavailable", 500)));
+      return ok({});
+    }));
+    await user.click(await screen.findByRole("button", { name: "Void" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/payment history/i);
+    expect(screen.queryByText("TEST-PAYMENT")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
+  });
+
+  it("reports a failed first history request even without installments", async () => {
+    server.use(http.get(history, () => failure("Unavailable", 500)));
+    page(<BillingCard policyId="test" schedules={[]} />, "customer");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/payment history/i);
+    expect(screen.queryByText("No payments recorded yet.")).toBeNull();
+    expect(screen.getByText("Outstanding").nextElementSibling).toHaveTextContent("$0.00");
+  });
+
   it("keeps payment history read-only for customers", async () => {
     billing("customer");
     await screen.findByText("TEST-PAYMENT");

@@ -22,6 +22,10 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 export function QuoteDetailPage() {
   const { id } = useParams<{ id: string }>();
+  return <QuoteDetail key={id} id={id} />;
+}
+
+function QuoteDetail({ id }: { id: string | undefined }) {
   const role = useAuthStore((s) => s.user?.role);
   const navigate = useNavigate();
   const qc = useQueryClient();

@@ -44,6 +44,10 @@ const ENDORSEMENT_TYPES: EndorsementType[] = [
 
 export function PolicyDetailPage() {
   const { id } = useParams<{ id: string }>();
+  return <PolicyDetail key={id} id={id} />;
+}
+
+function PolicyDetail({ id }: { id: string | undefined }) {
   const role = useAuthStore((s) => s.user?.role);
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);

@@ -143,6 +143,20 @@ async def test_rerun_after_partial_failure_does_not_duplicate_notice(ledger: Led
     assert ledger.queued == []
 
 
+async def test_overdue_notice_quotes_only_the_remaining_balance(ledger: Ledger) -> None:
+    customer = make_customer()
+    policy = make_policy(customer)
+    installment = make_installment(policy, TODAY - timedelta(days=3))
+    ledger.paid[installment.id] = Decimal("80.00")
+    db = MemoryDB(customer, policy, installment)
+
+    await scheduler_service.check_overdue_premiums(db, today=TODAY)
+
+    [notice] = notes(db, NotificationType.payment_overdue)
+    assert "$20.00" in notice.body and "$100.00" not in notice.body
+    assert installment.amount_due == Decimal("100.00")
+
+
 async def test_installment_paid_in_full_is_settled_not_overdue(ledger: Ledger) -> None:
     cust = make_customer()
     pol = make_policy(cust)
@@ -573,8 +587,8 @@ async def test_failed_first_installment_blocks_only_its_policy(
     ledger.db = db
     notify = scheduler_service._notify_payment_overdue
 
-    async def fail_first(db, schedule):
-        nid = await notify(db, schedule)
+    async def fail_first(db, schedule, balance):
+        nid = await notify(db, schedule, balance)
         if schedule is bad:
             raise ValueError("private detail")
         return nid

@@ -11,6 +11,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from itertools import batched
 
 from sqlalchemy import select
@@ -110,7 +111,8 @@ async def check_overdue_premiums(
                 schedule.status = new_status
                 if new_status != PremiumScheduleStatus.overdue:
                     continue
-                nid = await _notify_payment_overdue(db, schedule)
+                balance = billing.outstanding_balance(schedule.amount_due, paid)
+                nid = await _notify_payment_overdue(db, schedule, balance)
         except Exception as exc:
             if _disconnected(exc):
                 raise
@@ -149,7 +151,7 @@ def _disconnected(exc: Exception) -> bool:
 
 
 async def _notify_payment_overdue(
-    db: AsyncSession, schedule: PremiumSchedule
+    db: AsyncSession, schedule: PremiumSchedule, balance: Decimal
 ) -> uuid.UUID | None:
     """Write one in-app notification when an installment first becomes overdue."""
     policy = await db.scalar(select(Policy).where(Policy.id == schedule.policy_id))
@@ -171,13 +173,16 @@ async def _notify_payment_overdue(
     if already is not None:
         return None
 
+    label = (
+        "remaining premium balance" if balance < schedule.amount_due else "premium installment"
+    )
     notification = await notification_service.emit(
         db,
         user_id=user_id,
         notification_type=NotificationType.payment_overdue,
         title="Premium payment overdue",
         body=(
-            f"Your premium installment of ${schedule.amount_due:,.2f} for "
+            f"Your {label} of ${balance:,.2f} for "
             f"policy {policy.policy_number} was due {schedule.due_date.isoformat()} "
             f"and remains unpaid. Please contact your agent to avoid a lapse."
         ),

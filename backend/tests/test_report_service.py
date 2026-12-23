@@ -43,6 +43,10 @@ class _Result:
     def all(self) -> list[Any]:
         return list(self._rows)
 
+    async def __aiter__(self):
+        for row in self._rows:
+            yield row
+
     def scalars(self) -> _Result:
         return self
 
@@ -76,6 +80,9 @@ class ScriptedDB:
     async def scalars(self, stmt: Any) -> _Result:
         self._log(stmt)
         return _Result(self._scalars.popleft())
+
+    stream = execute
+    stream_scalars = execute
 
     def drained(self) -> bool:
         return not (self._scalar or self._execute or self._scalars)
@@ -389,8 +396,11 @@ async def test_customer_dashboard_cards() -> None:
         reference_number="PAY-1",
     )
     db = ScriptedDB(
-        scalar=[customer, installment, None, 4],
-        scalars=[[with_due, no_due], [claim], [payment]],
+        scalar=[customer, 4],
+        execute=[
+            [(with_due, installment.due_date, installment.amount_due), (no_due, None, None)]
+        ],
+        scalars=[[claim], [payment]],
     )
 
     dash = await rs.customer_dashboard(db, _actor(UserRole.customer))  # type: ignore[arg-type]

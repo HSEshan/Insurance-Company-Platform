@@ -6,7 +6,7 @@ import uuid
 
 from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import contains_eager, selectinload
 from sqlalchemy.sql import ColumnElement
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
@@ -127,7 +127,7 @@ async def list_customers(
     db: AsyncSession, *, page: int, per_page: int, search: str | None
 ) -> tuple[list[Customer], int]:
     stmt = select(Customer).join(User, Customer.user_id == User.id).options(
-        selectinload(Customer.user)
+        contains_eager(Customer.user)
     )
     count_stmt = select(func.count(Customer.id)).join(User, Customer.user_id == User.id)
 

@@ -55,6 +55,10 @@ class Ledger:
 
 @pytest.fixture(autouse=True)
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Ledger:
+    async def totals(db, ids):
+        return {sid: await billing.paid_to_date(db, sid) for sid in ids}
+
+    monkeypatch.setattr(scheduler_service, "_paid_totals", totals)
     box = Ledger()
     monkeypatch.setattr(billing, "paid_to_date", box.paid_to_date)
     monkeypatch.setattr(notification_service, "queue_email", box.queue)
@@ -372,6 +376,12 @@ class _DocDB:
     async def execute(self, _stmt):
         return _Rows(self.known)
 
+    async def stream_scalars(self, stmt):
+        async def keys():
+            for key in await self.scalars(stmt):
+                yield key
+        return keys()
+
     async def scalars(self, stmt):
         bucket = stmt.compile().params["storage_bucket_1"]
         return [key for name, key in self.known if name == bucket]
@@ -587,8 +597,8 @@ async def test_failed_first_installment_blocks_only_its_policy(
     ledger.db = db
     notify = scheduler_service._notify_payment_overdue
 
-    async def fail_first(db, schedule, balance):
-        nid = await notify(db, schedule, balance)
+    async def fail_first(db, schedule, balance, target):
+        nid = await notify(db, schedule, balance, target)
         if schedule is bad:
             raise ValueError("private detail")
         return nid
@@ -649,3 +659,35 @@ async def test_disconnect_aborts_sweep(monkeypatch, ledger, during_lapse):
     with pytest.raises(DBAPIError):
         await scheduler_service.check_overdue_premiums(db, today=TODAY)
     assert db.commits == 0 and not ledger.queued
+
+
+@pytest.mark.parametrize("during_lapse", [False, True])
+async def test_bad_aggregate_isolated_to_one_installment(monkeypatch, during_lapse):
+    customer = make_customer()
+    good = make_policy(customer)
+    bad = make_policy(customer, number="000002")
+    due = TODAY - timedelta(days=GRACE + 1)
+    healthy = make_installment(good, due)
+    failing = make_installment(bad, due)
+    db = MemoryDB(customer, good, bad, healthy, failing)
+    original = scheduler_service._paid_totals
+    calls = 0
+
+    async def aggregate(db, ids):
+        nonlocal calls
+        calls += 1
+        if failing.id in ids and (not during_lapse or calls > 1):
+            raise ValueError("invalid ledger result")
+        return await original(db, ids)
+
+    async def individual(db, sid):
+        if sid == failing.id and not during_lapse:
+            raise ValueError("invalid ledger result")
+        return Decimal("0")
+
+    monkeypatch.setattr(scheduler_service, "_paid_totals", aggregate)
+    monkeypatch.setattr(billing, "paid_to_date", individual)
+    result = await scheduler_service.check_overdue_premiums(db, today=TODAY)
+    assert result.failed == result.lapsed_policies == 1
+    assert good.status == PolicyStatus.lapsed
+    assert bad.status == PolicyStatus.active

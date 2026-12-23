@@ -32,8 +32,12 @@ class _Rows:
     def __init__(self, rows: list) -> None:
         self._rows = rows
 
-    def all(self) -> list:
-        return self._rows
+    async def partitions(self, size):
+        for i in range(0, len(self._rows), size):
+            yield self._rows[i:i + size]
+
+    async def close(self):
+        pass
 
 
 class QueueSession:
@@ -46,7 +50,7 @@ class QueueSession:
     async def scalar(self, _statement):
         return self.answers.pop(0) if self.answers else None
 
-    async def scalars(self, _statement):
+    async def stream_scalars(self, _statement):
         return _Rows(self.audit_rows)
 
     def add(self, obj) -> None:

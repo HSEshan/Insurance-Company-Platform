@@ -885,6 +885,15 @@ async def test_sweep_survives_a_database_error_on_one_installment(
     bad, good = await env.policy(), await env.policy()
     failing = await env.installment(bad, days_late=40)
     healthy = await env.installment(good, days_late=40)
+    # Exercise both the grouped read and the per-installment recovery path.
+    grouped = scheduler_service._paid_totals
+
+    async def fail_batch(db, ids):
+        if failing.id in ids:
+            await db.execute(select(1 / func.length("")))
+        return await grouped(db, ids)
+
+    monkeypatch.setattr(scheduler_service, "_paid_totals", fail_batch)
     real = billing.paid_to_date
 
     async def paid_to_date(db: AsyncSession, schedule_id: uuid.UUID) -> Decimal:
@@ -903,6 +912,7 @@ async def test_sweep_survives_a_database_error_on_one_installment(
     assert await env.notified(NotificationType.policy_lapsed) == 1
 
     monkeypatch.setattr(billing, "paid_to_date", real)
+    monkeypatch.setattr(scheduler_service, "_paid_totals", grouped)
     retry = await env.in_session(scheduler_service.check_overdue_premiums)
     assert (retry.marked_overdue, retry.lapsed_policies, retry.failed) == (1, 1, 0)
 

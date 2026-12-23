@@ -112,6 +112,17 @@ class _Result:
             raise AssertionError(f"expected one row, got {len(self._rows)}")
         return self._rows[0]
 
+    async def __aiter__(self):
+        for row in self._rows:
+            yield row
+
+    async def partitions(self, size):
+        for i in range(0, len(self._rows), size):
+            yield self._rows[i:i + size]
+
+    async def close(self):
+        pass
+
     def __iter__(self):
         return iter(self._rows)
 
@@ -168,6 +179,10 @@ class MemoryDB:
             return [len(rows)]
         if len(columns) == 1 and isinstance(columns[0], Column):
             return [getattr(r, columns[0].key) for r in rows]
+        if len(columns) > 1 and all(isinstance(c, Column) for c in columns):
+            first = stmt.column_descriptions[0]
+            if first["expr"] is not first["entity"]:
+                return [tuple(getattr(r, c.key) for c in columns) for r in rows]
         return rows
 
     async def scalar(self, stmt: Any) -> Any:
@@ -178,6 +193,18 @@ class MemoryDB:
 
     async def scalars(self, stmt: Any) -> _Result:
         return _Result(self._select(stmt))
+
+    async def stream_scalars(self, stmt: Select) -> _Result:
+        from sqlalchemy.sql import visitors
+        from sqlalchemy.sql.selectable import ScalarSelect
+
+        def expand(expr):
+            if isinstance(expr, BinaryExpression) and isinstance(expr.right, ScalarSelect):
+                if expr.operator is operators.in_op:
+                    return expr.left.in_(self._select(expr.right.element))
+            return None
+
+        return await self.scalars(visitors.replacement_traverse(stmt, {}, expand))
 
     async def execute(self, stmt: Any) -> _Result:
         self.executed.append(stmt)
@@ -193,6 +220,9 @@ class MemoryDB:
         if isinstance(stmt, Select):
             return _Result(self._select(stmt))
         raise NotImplementedError(f"execute() on {type(stmt).__name__}")
+
+    async def stream(self, stmt):
+        return await self.execute(stmt)
 
     # ----------------------------------------------------------- unit of work
     @asynccontextmanager

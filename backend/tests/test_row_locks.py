@@ -47,6 +47,18 @@ class RecordingSession:
         self.statements.append(statement)
         return MagicMock(all=lambda: [])
 
+    async def stream_scalars(self, statement):
+        rows = (await self.scalars(statement)).all()
+
+        async def batches(size):
+            if rows:
+                yield rows
+
+        result = MagicMock()
+        result.partitions = batches
+        result.__aiter__.return_value = rows
+        return result
+
     async def commit(self) -> None:
         return None
 
@@ -141,11 +153,11 @@ async def test_lapse_rechecks_each_policy_under_a_lock(
     policy = MagicMock(id=ID)
     installment = MagicMock(amount_due=100)
 
-    async def nothing_paid(*_: object) -> int:
-        return 0
+    async def unpaid(*_: object):
+        return {ID: (installment, 0)}
 
-    monkeypatch.setattr(scheduler_service.billing, "paid_to_date", nothing_paid)
-    db = RecordingSession(installment)  # then the locked re-read finds nothing active
+    monkeypatch.setattr(scheduler_service, "_lapse_balances", unpaid)
+    db = RecordingSession()  # then the locked re-read finds nothing active
 
     async def active(_: Any) -> Any:
         return MagicMock(all=lambda: [policy])

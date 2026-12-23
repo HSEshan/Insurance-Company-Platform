@@ -145,22 +145,25 @@ async def _coverages_for(db: AsyncSession, policy: Policy) -> list[tuple[str, st
 
 
 async def build_declaration_data(db: AsyncSession, policy: Policy) -> DeclarationData:
-    schedules = list(
-        (
-            await db.scalars(
-                select(PremiumSchedule)
-                .where(PremiumSchedule.policy_id == policy.id)
-                .order_by(PremiumSchedule.due_date)
-            )
-        ).all()
+    schedules = await db.stream_scalars(
+        select(PremiumSchedule)
+        .where(PremiumSchedule.policy_id == policy.id)
+        .order_by(PremiumSchedule.due_date)
+        .execution_options(yield_per=500)
     )
-    beneficiaries = list(
-        (
-            await db.scalars(
-                select(Beneficiary).where(Beneficiary.policy_id == policy.id)
-            )
-        ).all()
+    installments = [
+        (s.due_date.isoformat(), _money(s.amount_due), _humanize(str(s.status)))
+        async for s in schedules
+    ]
+    beneficiaries = await db.stream_scalars(
+        select(Beneficiary)
+        .where(Beneficiary.policy_id == policy.id)
+        .execution_options(yield_per=500)
     )
+    allocations = [
+        (b.full_name, _humanize(b.relationship_type), f"{b.allocation_pct:.0f}%")
+        async for b in beneficiaries
+    ]
 
     return DeclarationData(
         policy_number=policy.policy_number,
@@ -172,18 +175,8 @@ async def build_declaration_data(db: AsyncSession, policy: Policy) -> Declaratio
         payment_frequency=str(policy.payment_frequency),
         insured=await _party_for_customer(db, policy.customer_id),
         coverages=await _coverages_for(db, policy),
-        installments=[
-            (s.due_date.isoformat(), _money(s.amount_due), _humanize(str(s.status)))
-            for s in schedules
-        ],
-        beneficiaries=[
-            (
-                b.full_name,
-                _humanize(b.relationship_type),
-                f"{b.allocation_pct:.0f}%",
-            )
-            for b in beneficiaries
-        ],
+        installments=installments,
+        beneficiaries=allocations,
     )
 
 
@@ -224,9 +217,15 @@ async def _decision_event(
         stmt = stmt.where(AuditLog.id == event_id)
     elif actor_id is not None:
         stmt = stmt.where(AuditLog.actor_id == actor_id)
-    for event in await db.scalars(stmt.order_by(AuditLog.created_at.desc())):
-        if (event.new_value or {}).get("status") == decision:
-            return event
+    events = await db.stream_scalars(
+        stmt.order_by(AuditLog.created_at.desc()).execution_options(yield_per=500)
+    )
+    try:
+        async for event in events:
+            if (event.new_value or {}).get("status") == decision:
+                return event
+    finally:
+        await events.close()
     if event_id is not None:
         raise ValueError("Decision event does not match claim and outcome")
     return None

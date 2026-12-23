@@ -432,7 +432,7 @@ async def _contact_changed_recently(
     db: AsyncSession, customer: Customer, *, until: datetime
 ) -> bool:
     since = until - timedelta(days=CONTACT_CHANGE_WINDOW_DAYS)
-    rows = await db.scalars(
+    rows = await db.stream_scalars(
         select(AuditLog).where(
             or_(
                 and_(
@@ -448,9 +448,15 @@ async def _contact_changed_recently(
             ),
             AuditLog.created_at >= since,
             AuditLog.created_at <= until,
-        )
+        ).execution_options(yield_per=500)
     )
-    return contact_change_in_audit(list(rows.all()))
+    try:
+        async for batch in rows.partitions(500):
+            if contact_change_in_audit(list(batch)):
+                return True
+        return False
+    finally:
+        await rows.close()
 
 
 logger = logging.getLogger(__name__)

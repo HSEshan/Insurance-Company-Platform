@@ -304,11 +304,13 @@ async def _avg_days_to_close(
     )
     if adjuster_id is not None:
         stmt = stmt.where(Claim.adjuster_id == adjuster_id)
-    rows = (await db.execute(stmt)).all()
-    if not rows:
-        return None
-    total = sum(_days_between(created, updated) for created, updated in rows)
-    return round(total / len(rows), 1)
+    rows = await db.stream(stmt.execution_options(yield_per=500))
+    total = 0.0
+    count = 0
+    async for created, updated in rows:
+        total += _days_between(created, updated)
+        count += 1
+    return round(total / count, 1) if count else None
 
 
 async def _sum_premium_collected(
@@ -550,14 +552,14 @@ async def adjuster_dashboard(
     )
     if actor.role == UserRole.adjuster:
         queue_stmt = queue_stmt.where(Claim.adjuster_id == actor.id)
-    rows = (await db.execute(queue_stmt)).scalars().all()
+    rows = await db.stream_scalars(queue_stmt.execution_options(yield_per=500))
 
-    queue = [_to_queue_item(c, today) for c in rows]
+    queue = [_to_queue_item(c, today) async for c in rows]
     awaiting = [item for item in queue if item.status == ClaimStatus.info_requested]
 
     personal_id = actor.id if actor.role == UserRole.adjuster else None
     personal_avg = await _avg_days_to_close(db, adjuster_id=personal_id)
-    team_avg = await _avg_days_to_close(db)
+    team_avg = await _avg_days_to_close(db) if personal_id is not None else personal_avg
 
     closed_stmt = (
         select(func.count())
@@ -620,42 +622,44 @@ async def customer_dashboard(
             unread_notifications=0,
         )
 
-    policies = (
-        await db.scalars(
-            select(Policy)
-            .where(
-                Policy.customer_id == customer.id,
-                Policy.status == PolicyStatus.active,
-            )
-            .order_by(Policy.effective_date.desc())
+    active = (Policy.customer_id == customer.id, Policy.status == PolicyStatus.active)
+    # Rank only this customer's open installments. Keep policies with no payment due.
+    ranked = (
+        select(
+            PremiumSchedule.policy_id,
+            PremiumSchedule.due_date,
+            PremiumSchedule.amount_due,
+            func.row_number().over(
+                partition_by=PremiumSchedule.policy_id, order_by=PremiumSchedule.due_date
+            ).label("position"),
         )
-    ).all()
-
+        .where(
+            PremiumSchedule.policy_id.in_(select(Policy.id).where(*active)),
+            PremiumSchedule.status.in_([
+                PremiumScheduleStatus.upcoming,
+                PremiumScheduleStatus.due,
+                PremiumScheduleStatus.overdue,
+            ]),
+        )
+        .subquery()
+    )
+    policies = await db.stream(
+        select(Policy, ranked.c.due_date, ranked.c.amount_due)
+        .outerjoin(ranked, and_(ranked.c.policy_id == Policy.id, ranked.c.position == 1))
+        .where(*active)
+        .order_by(Policy.effective_date.desc())
+        .execution_options(yield_per=500)
+    )
     policy_cards: list[CustomerPolicyCard] = []
-    for policy in policies:
-        next_due = await db.scalar(
-            select(PremiumSchedule)
-            .where(
-                PremiumSchedule.policy_id == policy.id,
-                PremiumSchedule.status.in_(
-                    {
-                        PremiumScheduleStatus.upcoming,
-                        PremiumScheduleStatus.due,
-                        PremiumScheduleStatus.overdue,
-                    }
-                ),
-            )
-            .order_by(PremiumSchedule.due_date.asc())
-            .limit(1)
-        )
+    async for policy, due_date, amount_due in policies:
         policy_cards.append(
             CustomerPolicyCard(
                 id=policy.id,
                 policy_number=policy.policy_number,
                 policy_type=policy.policy_type,
                 status=policy.status.value,
-                next_payment_date=next_due.due_date if next_due else None,
-                next_payment_amount=next_due.amount_due if next_due else None,
+                next_payment_date=due_date,
+                next_payment_amount=amount_due,
             )
         )
 
@@ -954,43 +958,31 @@ async def export_agent_production_csv(db: AsyncSession) -> str:
 async def export_customer_policy_history_csv(
     db: AsyncSession, customer_id: uuid.UUID
 ) -> str:
-    rows = (
-        await db.execute(
-            select(
-                Policy.policy_number,
-                Policy.policy_type,
-                Policy.status,
-                Policy.effective_date,
-                Policy.expiration_date,
-                Policy.annual_premium,
-                User.first_name,
-                User.last_name,
-            )
-            .outerjoin(User, User.id == Policy.agent_id)
-            .where(Policy.customer_id == customer_id)
-            .order_by(Policy.effective_date.desc())
+    rows = await db.stream(
+        select(
+            Policy.policy_number,
+            Policy.policy_type,
+            Policy.status,
+            Policy.effective_date,
+            Policy.expiration_date,
+            Policy.annual_premium,
+            User.first_name,
+            User.last_name,
         )
-    ).all()
-    return _csv_from_rows(
-        [
-            "policy_number",
-            "policy_type",
-            "status",
-            "effective_date",
-            "expiration_date",
-            "annual_premium",
-            "agent",
-        ],
-        [
-            [
-                number,
-                ptype.value,
-                status.value,
-                effective.isoformat(),
-                expiration.isoformat(),
-                premium,
-                f"{first or ''} {last or ''}".strip(),
-            ]
-            for number, ptype, status, effective, expiration, premium, first, last in rows
-        ],
+        .outerjoin(User, User.id == Policy.agent_id)
+        .where(Policy.customer_id == customer_id)
+        .order_by(Policy.effective_date.desc())
+        .execution_options(yield_per=500)
     )
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "policy_number", "policy_type", "status", "effective_date", "expiration_date",
+        "annual_premium", "agent",
+    ])
+    async for number, ptype, status, effective, expiration, premium, first, last in rows:
+        writer.writerow([
+            _csv_cell(number), ptype.value, status.value, effective.isoformat(),
+            expiration.isoformat(), premium, _csv_cell(f"{first or ''} {last or ''}".strip()),
+        ])
+    return buffer.getvalue()

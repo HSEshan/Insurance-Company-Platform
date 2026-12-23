@@ -78,7 +78,6 @@ def test_report_csv_neutralises_formula_text_but_keeps_numbers() -> None:
 async def test_customer_policy_history_export_escapes_the_agent_name() -> None:
     import csv
     import io
-    from types import SimpleNamespace
 
     from app.models.enums import PolicyStatus, PolicyType
     from app.services.report_service import export_customer_policy_history_csv
@@ -95,8 +94,11 @@ async def test_customer_policy_history_export_escapes_the_agent_name() -> None:
     )
 
     class _DB:
-        async def execute(self, _stmt: object) -> SimpleNamespace:
-            return SimpleNamespace(all=lambda: [row])
+        async def stream(self, _stmt: object):
+            async def rows():
+                yield row
+
+            return rows()
 
     import uuid
 

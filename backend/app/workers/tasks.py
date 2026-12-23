@@ -282,8 +282,10 @@ def _inline_done(description: str) -> Callable[[asyncio.Task[Any]], None]:
 async def drain_inline_tasks(timeout: float | None = None) -> None:
     """Wait for inline fallbacks started on the current loop to finish."""
     loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout if timeout is not None else None
     while pending := [t for t in _inline_tasks if t.get_loop() is loop and not t.done()]:
-        done, _ = await asyncio.wait(pending, timeout=timeout)
+        remaining = None if deadline is None else max(0.0, deadline - loop.time())
+        done, _ = await asyncio.wait(pending, timeout=remaining)
         if not done:
             logger.warning("%d inline fallback(s) still running", len(pending))
             return

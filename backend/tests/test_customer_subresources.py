@@ -195,6 +195,14 @@ def test_adjuster_is_forbidden_on_customer_sub_resources(
     assert calls == {}
 
 
+@pytest.mark.parametrize("resource", ["customers", "notifications", "audit"])
+def test_page_offset_must_fit_postgres_bigint(client, calls, resource) -> None:
+    _as(make_user(role=UserRole.manager), _customer())
+    response = client.get(f"/api/v1/{resource}", params={"page": 2**62, "per_page": 20})
+    assert response.status_code == 422
+    assert calls == {}
+
+
 @pytest.mark.parametrize("resource", (*LISTS, "audit"))
 def test_page_is_bounded(client, calls, resource) -> None:
     target = _customer()

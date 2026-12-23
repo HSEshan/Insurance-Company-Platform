@@ -163,7 +163,7 @@ def test_post_message_returns_message_reply_and_session(client) -> None:
     assert ids[-2:] == [data["user_message"]["id"], data["reply"]["id"]]
 
 
-@pytest.mark.parametrize("body", [{"body": ""}, {"body": "x" * 2001}, {}])
+@pytest.mark.parametrize("body", [{"body": ""}, {"body": "a\x00b"}, {"body": "x" * 2001}, {}])
 def test_post_message_validates_the_body(client, body) -> None:
     session_id = _start(client)["data"]["id"]
     res = client.post(f"{PREFIX}/sessions/{session_id}/messages", json=body)

@@ -452,6 +452,30 @@ async def test_cancelled_background_enqueue_is_logged(caplog) -> None:
     assert bg not in tasks._inline_tasks
 
 
+async def test_drain_shares_timeout_with_nested_tasks(monkeypatch) -> None:
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    waits = []
+    parent, child = loop.create_future(), loop.create_future()
+    tracked = {parent}
+
+    async def finish_task(pending, *, timeout):
+        nonlocal now
+        waits.append(timeout)
+        now += 4
+        [task] = pending
+        task.set_result(None)
+        if task is parent:
+            tracked.add(child)
+        return {task}, set()
+
+    monkeypatch.setattr(tasks, "_inline_tasks", tracked)
+    monkeypatch.setattr(loop, "time", lambda: now)
+    monkeypatch.setattr(asyncio, "wait", finish_task)
+    await tasks.drain_inline_tasks(timeout=10)
+    assert waits == [10, 6]
+
+
 async def test_drain_gives_up_after_its_timeout(caplog) -> None:
     gate = asyncio.Event()
 

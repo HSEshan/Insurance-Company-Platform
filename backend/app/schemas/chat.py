@@ -16,7 +16,7 @@ class ChatSessionCreate(BaseModel):
 
 
 class ChatMessageCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=2000)
+    body: str = Field(min_length=1, max_length=2000, pattern=r"^[^\x00]*$")
 
 
 class ChatMessageRead(BaseModel):

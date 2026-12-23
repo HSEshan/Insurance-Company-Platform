@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import (
     AGENT_AND_UP,
     MANAGER_AND_UP,
+    MAX_PAGE,
     get_current_user,
     require_roles,
 )
@@ -55,8 +56,6 @@ router = APIRouter(prefix="/customers", tags=["customers"])
 # Adjusters are left out: they work claims through ``/claims`` (assigned only)
 # and must not see quote documents or probe customer ids from here.
 CUSTOMER_OR_AGENT_AND_UP = (UserRole.customer, *AGENT_AND_UP)
-# Upper bound on ``page`` so a huge value can't become a huge OFFSET.
-MAX_PAGE = 10_000
 
 
 @router.get(
@@ -101,7 +100,7 @@ async def update_my_profile(
     responses=error_responses(401, 403, 422),
 )
 async def list_customers(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     search: str | None = Query(None, max_length=100),
     _: User = Depends(require_roles(*AGENT_AND_UP)),

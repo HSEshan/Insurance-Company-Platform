@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import (
     ADJUSTER_AND_UP,
     MANAGER_AND_UP,
+    MAX_PAGE,
     get_current_user,
     require_roles,
 )
@@ -76,7 +77,7 @@ async def list_adjusters(
     responses=error_responses(401, 403, 422),
 )
 async def list_claims(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     status_filter: ClaimStatus | None = Query(None, alias="status"),
     claim_type: ClaimType | None = Query(None),

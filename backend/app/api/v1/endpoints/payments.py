@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import MANAGER_AND_UP, get_current_user, require_roles
+from app.api.deps import MANAGER_AND_UP, MAX_PAGE, get_current_user, require_roles
 from app.api.idempotency import CreateSubmission
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
@@ -31,7 +31,7 @@ async def list_payments(
     policy_id: uuid.UUID | None = Query(None),
     payment_type: PaymentType | None = Query(None),
     payment_status: PaymentStatus | None = Query(None, alias="status"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

@@ -20,7 +20,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return (
     <div className="grid grid-cols-3 gap-2 border-b border-slate-100 py-2 text-sm last:border-0">
       <dt className="text-slate-500">{label}</dt>
-      <dd className="col-span-2 text-slate-800">{children}</dd>
+      <dd className="col-span-2 min-w-0 whitespace-pre-wrap wrap-anywhere text-slate-800">{children}</dd>
     </div>
   );
 }
@@ -66,7 +66,7 @@ function ClaimLifecycleStrip({ status }: { status: Claim["status"] }) {
                   ? "bg-indigo-600 text-white"
                   : done
                     ? "bg-indigo-50 text-indigo-700"
-                    : "bg-slate-50 text-slate-400"
+                    : "bg-slate-50 text-slate-500"
               }`}
             >
               {step.replace(/_/g, " ")}
@@ -228,7 +228,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
                 <span className="capitalize">{n.note_type.replace(/_/g, " ")}</span>
                 <span>{new Date(n.created_at).toLocaleString()}</span>
               </div>
-              <p className="mt-1 text-slate-800">{n.body}</p>
+              <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-slate-800">{n.body}</p>
             </li>
           ))}
         </ul>

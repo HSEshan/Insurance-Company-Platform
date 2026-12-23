@@ -13,8 +13,19 @@ const variantClasses: Record<Variant, string> = {
   secondary:
     "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-indigo-500",
   danger: "bg-red-600 text-white hover:bg-red-700 focus:ring-red-500",
-  ghost: "bg-transparent text-slate-600 hover:bg-slate-100 focus:ring-slate-400",
+  ghost:
+    "bg-transparent [:where(&)]:text-slate-600 hover:bg-slate-100 focus:ring-slate-500",
 };
+
+// `[:where(&)]:` gives a default no specificity, so a class passed by the page
+// (`p-0`, `px-2`, `text-red-600`) wins whatever order Tailwind emits them in.
+const buttonBase =
+  "inline-flex items-center justify-center gap-2 rounded-lg [:where(&)]:px-4 [:where(&)]:py-2 [:where(&)]:text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60";
+
+/** Button look for a link. A <button> inside an <a> is two tab stops. */
+export function buttonClass(variant: Variant = "primary", className = "") {
+  return `${buttonBase} ${variantClasses[variant]} ${className}`;
+}
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
@@ -32,7 +43,7 @@ export function Button({
   return (
     <button
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 ${variantClasses[variant]} ${className}`}
+      className={buttonClass(variant, className)}
       {...rest}
     >
       {loading && (
@@ -106,7 +117,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`rounded-xl border border-slate-200 bg-white p-6 shadow-sm ${className}`}
+      className={`rounded-xl border [:where(&)]:border-slate-200 [:where(&)]:bg-white [:where(&)]:p-6 shadow-sm ${className}`}
     >
       {children}
     </div>
@@ -166,16 +177,16 @@ const badgeColors: Record<string, string> = {
   rejected: "bg-red-100 text-red-700",
   cancelled: "bg-red-100 text-red-700",
   lapsed: "bg-orange-100 text-orange-700",
-  expired: "bg-slate-100 text-slate-500",
+  expired: "bg-slate-100 text-slate-600",
   upcoming: "bg-slate-100 text-slate-600",
   due: "bg-amber-100 text-amber-700",
   paid: "bg-emerald-100 text-emerald-700",
   overdue: "bg-red-100 text-red-700",
-  waived: "bg-slate-100 text-slate-500",
+  waived: "bg-slate-100 text-slate-600",
   // Payments
   completed: "bg-emerald-100 text-emerald-700",
   failed: "bg-red-100 text-red-700",
-  voided: "bg-slate-100 text-slate-500",
+  voided: "bg-slate-100 text-slate-600",
   refunded: "bg-amber-100 text-amber-700",
   premium: "bg-blue-100 text-blue-700",
   claim_payout: "bg-purple-100 text-purple-700",
@@ -188,7 +199,7 @@ const badgeColors: Record<string, string> = {
 };
 
 export function Badge({ value }: { value?: string | null }) {
-  if (!value) return <span className="text-slate-400">—</span>;
+  if (!value) return <span className="text-slate-500">—</span>;
   const color = badgeColors[value] ?? "bg-slate-100 text-slate-600";
   return (
     <span

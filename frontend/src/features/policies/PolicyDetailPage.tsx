@@ -27,7 +27,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return (
     <div className="grid grid-cols-3 gap-2 border-b border-slate-100 py-2 text-sm last:border-0">
       <dt className="text-slate-500">{label}</dt>
-      <dd className="col-span-2 text-slate-800">{children}</dd>
+      <dd className="col-span-2 min-w-0 whitespace-pre-wrap wrap-anywhere text-slate-800">{children}</dd>
     </div>
   );
 }
@@ -246,7 +246,7 @@ function PolicyDetail({ id, postPayment }: {
               key={e.id}
               className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 text-sm"
             >
-              <div>
+              <div className="min-w-0">
                 <p className="font-medium text-slate-800">
                   {e.endorsement_number ?? e.id.slice(0, 8)} ·{" "}
                   <span className="capitalize">{e.type.replace(/_/g, " ")}</span>
@@ -255,7 +255,7 @@ function PolicyDetail({ id, postPayment }: {
                   {e.effective_date} · impact {formatMoney(e.premium_impact)}
                 </p>
                 {e.description && (
-                  <p className="mt-1 text-slate-600">{e.description}</p>
+                  <p className="mt-1 wrap-anywhere text-slate-600">{e.description}</p>
                 )}
               </div>
               <div className="flex items-center gap-2">

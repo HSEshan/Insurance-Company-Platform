@@ -84,7 +84,7 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-20 mt-2 w-80 rounded-lg border border-slate-200 bg-white shadow-lg">
+        <div className="fixed inset-x-4 z-20 mt-2 sm:absolute sm:inset-x-auto sm:right-0 sm:w-80 rounded-lg border border-slate-200 bg-white shadow-lg">
           <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
             <p className="text-sm font-semibold text-slate-800">Notifications</p>
             <Link
@@ -128,7 +128,7 @@ export function NotificationBell() {
                   <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">
                     {n.body}
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                  <p className="mt-1 text-[11px] text-slate-500">
                     {new Date(n.created_at).toLocaleString()}
                   </p>
                 </button>

@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api, apiDocsHref, getErrorMessage } from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
-import { Alert, Button, Card } from "../../components/ui";
+import { Alert, Button, buttonClass, Card } from "../../components/ui";
 import { ChatWidget } from "../chat/ChatWidget";
 import type { Envelope, LoginResult, PublicConfig } from "../../types";
 
@@ -127,8 +127,8 @@ export function LandingPage() {
                 <Link to="/login" className="text-slate-600 hover:text-slate-900">
                   Sign in
                 </Link>
-                <Link to="/register">
-                  <Button className="px-3 py-1.5 text-sm">Register</Button>
+                <Link to="/register" className={buttonClass("primary", "px-3 py-1.5")}>
+                  Register
                 </Link>
               </>
             )}
@@ -160,28 +160,30 @@ export function LandingPage() {
             ))}
           </div>
           <div className="flex flex-wrap gap-3 pt-2">
-            <Link to="/register">
-              <Button>Register</Button>
+            <Link to="/register" className={buttonClass()}>
+              Register
             </Link>
-            <Link to="/login">
-              <Button variant="secondary">Login</Button>
+            <Link to="/login" className={buttonClass("secondary")}>
+              Login
             </Link>
-            <a href={apiDocs} target="_blank" rel="noreferrer">
-              <Button variant="ghost">
-                API docs
-                <ExternalLink className="h-4 w-4" />
-              </Button>
+            <a
+              href={apiDocs}
+              target="_blank"
+              rel="noreferrer"
+              className={buttonClass("ghost")}
+            >
+              API docs
+              <ExternalLink className="h-4 w-4" />
             </a>
             {config?.github_repo_url && (
               <a
                 href={config.github_repo_url}
                 target="_blank"
                 rel="noreferrer"
+                className={buttonClass("ghost")}
               >
-                <Button variant="ghost">
-                  GitHub
-                  <ExternalLink className="h-4 w-4" />
-                </Button>
+                GitHub
+                <ExternalLink className="h-4 w-4" />
               </a>
             )}
           </div>
@@ -207,7 +209,7 @@ export function LandingPage() {
                   <p className="mt-1 flex-1 text-xs text-slate-500">
                     {persona.description}
                   </p>
-                  <p className="mt-2 font-mono text-[11px] text-slate-400">
+                  <p className="mt-2 font-mono text-[11px] text-slate-500">
                     {persona.email}
                   </p>
                   <Button
@@ -265,7 +267,7 @@ export function LandingPage() {
         </section>
       </main>
 
-      <footer className="border-t border-slate-200 py-6 text-center text-xs text-slate-400">
+      <footer className="border-t border-slate-200 py-6 text-center text-xs text-slate-500">
         {config?.app_name ?? "Insurance Management Platform"} — local demo
       </footer>
 

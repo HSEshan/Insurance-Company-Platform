@@ -199,7 +199,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
               <ChatBubble key={msg.id} role={msg.role} body={msg.body} />
             ))}
             {typing && (
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-500">
                 {mode === "human" ? "Alex is typing…" : "Assistant is typing…"}
               </p>
             )}
@@ -264,7 +264,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
 function ChatBubble({ role, body }: { role: string; body: string }) {
   if (role === "system") {
     return (
-      <p className="text-center text-[11px] leading-snug text-slate-400">
+      <p className="text-center text-[11px] leading-snug text-slate-500">
         {body}
       </p>
     );

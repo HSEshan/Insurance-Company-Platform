@@ -56,7 +56,7 @@ export function RegisterPage() {
         <div className="mb-6 flex flex-col items-center gap-2">
           <ShieldCheck className="h-10 w-10 text-indigo-600" />
           <h1 className="text-2xl font-bold text-slate-800">Create your account</h1>
-          <p className="text-sm text-slate-500">Join InsureCo to manage your coverage</p>
+          <p className="text-sm text-slate-600">Join InsureCo to manage your coverage</p>
         </div>
         <form
           onSubmit={handleSubmit(onSubmit)}

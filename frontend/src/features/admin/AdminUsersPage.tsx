@@ -307,7 +307,7 @@ export function AdminUsersPage() {
         </label>
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
@@ -338,7 +338,7 @@ export function AdminUsersPage() {
                 <td className="px-4 py-3 font-medium text-slate-800">
                   {user.first_name} {user.last_name}
                   {user.must_reset_password && (
-                    <span className="ml-2 text-xs font-normal text-amber-600">
+                    <span className="ml-2 text-xs font-normal text-amber-700">
                       must reset password
                     </span>
                   )}

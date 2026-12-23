@@ -262,7 +262,7 @@ export function DocumentsCard({
                         Verified
                       </span>
                     ) : (
-                      <span className="text-xs text-slate-400">Unverified</span>
+                      <span className="text-xs text-slate-500">Unverified</span>
                     )}
                   </td>
                   <td className="py-2">

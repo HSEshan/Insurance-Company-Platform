@@ -32,10 +32,10 @@ export function CustomersPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-slate-800">Customers</h2>
-        <div className="relative w-72">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <div className="relative w-full sm:w-72">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <Input
             placeholder="Search by name or email"
             aria-label="Search customers"
@@ -49,7 +49,7 @@ export function CustomersPage() {
         </div>
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
@@ -62,21 +62,21 @@ export function CustomersPage() {
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={4} className="px-6 py-8 text-center text-slate-500">
                   Loading customers…
                 </td>
               </tr>
             )}
             {isError && (
               <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-red-500">
+                <td colSpan={4} className="px-6 py-8 text-center text-red-600">
                   Failed to load customers.
                 </td>
               </tr>
             )}
             {data && data.items.length === 0 && !isLoading && (
               <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={4} className="px-6 py-8 text-center text-slate-500">
                   No customers found.
                 </td>
               </tr>

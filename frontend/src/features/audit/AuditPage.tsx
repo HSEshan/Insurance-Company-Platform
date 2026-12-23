@@ -144,7 +144,7 @@ export function AuditPage() {
         />
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
@@ -196,7 +196,7 @@ export function AuditPage() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="text-slate-800">{row.entity_type}</div>
-                  <div className="font-mono text-xs text-slate-400">
+                  <div className="font-mono text-xs text-slate-500">
                     {row.entity_id.slice(0, 8)}…
                   </div>
                 </td>

@@ -103,7 +103,7 @@ export function ReportsPage() {
         ))}
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-700">
           Loss ratio by line (12 months)
         </div>

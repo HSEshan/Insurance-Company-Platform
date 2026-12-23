@@ -8,9 +8,9 @@ import type { Customer, Envelope } from "../../types";
 
 function Row({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="flex justify-between border-b border-slate-100 py-2 text-sm last:border-0">
+    <div className="flex justify-between gap-4 border-b border-slate-100 py-2 text-sm last:border-0">
       <span className="text-slate-500">{label}</span>
-      <span className="font-medium text-slate-800">{value ?? "—"}</span>
+      <span className="min-w-0 text-right wrap-anywhere font-medium text-slate-800">{value ?? "—"}</span>
     </div>
   );
 }
@@ -35,7 +35,7 @@ export function ProfilePage() {
       <h2 className="text-2xl font-bold text-slate-800">My Profile</h2>
 
       <Card>
-        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
+        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
           Account
         </h3>
         <Row label="Name" value={`${user.first_name} ${user.last_name}`} />
@@ -60,7 +60,7 @@ export function ProfilePage() {
 
       {isCustomer && (
         <Card>
-          <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
+          <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
             Customer Details
           </h3>
           {isLoading && <p className="text-sm text-slate-500">Loading…</p>}

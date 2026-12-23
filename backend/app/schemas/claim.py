@@ -17,7 +17,8 @@ class ClaimCreate(BaseModel):
     incident_date: date
     description: str = Field(min_length=10, max_length=10000)
     incident_location: str | None = Field(default=None, max_length=500)
-    estimated_damage: Decimal | None = Field(default=None, ge=0)
+    # The most a Numeric(12, 2) column can hold.
+    estimated_damage: Decimal | None = Field(default=None, ge=0, le=Decimal("9999999999.99"))
 
 
 class ClaimAssign(BaseModel):

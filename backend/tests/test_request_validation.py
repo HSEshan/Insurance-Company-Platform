@@ -56,7 +56,7 @@ async def test_validation_errors_do_not_repeat_the_ssn_or_password(as_role, clie
     assert "S3cret-pass" not in response.text
 
 
-@pytest.mark.parametrize("value", ["NaN", "Infinity"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "1e30", "10000000000"])
 async def test_impossible_claim_amount_is_a_422(as_role, client, value) -> None:
     as_role(UserRole.customer)
     body = (

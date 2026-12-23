@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage, listAll } from "../../lib/api";
-import { Alert, Button, Card, Field, Input, Select } from "../../components/ui";
+import { Alert, Button, Card, Field, Input, OpenedCard, Select } from "../../components/ui";
 import type {
   Envelope,
   OpenWorkSummary,
@@ -32,6 +32,23 @@ export function AdminUsersPage() {
   const [deactivating, setDeactivating] = useState<User | null>(null);
   const [reassignAgentId, setReassignAgentId] = useState("");
   const [reassignAdjusterId, setReassignAdjusterId] = useState("");
+
+  // The row button that opened a panel gets focus back when the panel closes.
+  const opener = useRef<HTMLElement | null>(null);
+
+  function closePanel() {
+    setEditing(null);
+    setDeactivating(null);
+    setReassignAgentId("");
+    setReassignAdjusterId("");
+    opener.current?.focus();
+  }
+
+  // A hand-over changes how much open work other people have.
+  function refreshStaff() {
+    void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-open-work"] });
+  }
 
   const { data: staff, isLoading, isError } = useQuery({
     queryKey: ["admin-users", { roleFilter, includeInactive }],
@@ -115,11 +132,9 @@ export function AdminUsersPage() {
       return res.data.data!;
     },
     onSuccess: () => {
-      setEditing(null);
-      setReassignAgentId("");
-      setReassignAdjusterId("");
+      closePanel();
       setError(null);
-      void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      refreshStaff();
     },
     onError: (err) => setError(getErrorMessage(err)),
   });
@@ -137,11 +152,9 @@ export function AdminUsersPage() {
       return res.data.data!;
     },
     onSuccess: () => {
-      setDeactivating(null);
-      setReassignAgentId("");
-      setReassignAdjusterId("");
+      closePanel();
       setError(null);
-      void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      refreshStaff();
     },
     onError: (err) => setError(getErrorMessage(err)),
   });
@@ -185,10 +198,14 @@ export function AdminUsersPage() {
         </p>
       </div>
 
-      {error && <Alert message={error} />}
+      {error && <Alert reveal message={error} />}
 
       {createdCreds && (
-        <Card className="border-amber-200 bg-amber-50">
+        <OpenedCard
+          key={createdCreds.temporary_password}
+          label={`Temporary password for ${createdCreds.user.email}`}
+          className="border-amber-200 bg-amber-50"
+        >
           <p className="text-sm font-medium text-amber-900">
             Temporary password for {createdCreds.user.email}
           </p>
@@ -207,7 +224,7 @@ export function AdminUsersPage() {
           >
             Dismiss
           </Button>
-        </Card>
+        </OpenedCard>
       )}
 
       <Card>
@@ -307,7 +324,7 @@ export function AdminUsersPage() {
         </label>
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
@@ -333,12 +350,19 @@ export function AdminUsersPage() {
                 </td>
               </tr>
             )}
+            {staff?.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                  No staff match these filters.
+                </td>
+              </tr>
+            )}
             {staff?.map((user) => (
               <tr key={user.id}>
                 <td className="px-4 py-3 font-medium text-slate-800">
                   {user.first_name} {user.last_name}
                   {user.must_reset_password && (
-                    <span className="ml-2 text-xs font-normal text-amber-600">
+                    <span className="ml-2 text-xs font-normal text-amber-700">
                       must reset password
                     </span>
                   )}
@@ -359,7 +383,8 @@ export function AdminUsersPage() {
                     <Button
                       variant="ghost"
                       className="px-2 py-1 text-xs"
-                      onClick={() => {
+                      onClick={(e) => {
+                        opener.current = e.currentTarget;
                         setEditing(user);
                         setEditRole(user.role as StaffRole);
                         setDeactivating(null);
@@ -382,7 +407,8 @@ export function AdminUsersPage() {
                         <Button
                           variant="ghost"
                           className="px-2 py-1 text-xs text-red-600"
-                          onClick={() => {
+                          onClick={(e) => {
+                            opener.current = e.currentTarget;
                             setDeactivating(user);
                             setEditing(null);
                             setReassignAgentId("");
@@ -411,7 +437,10 @@ export function AdminUsersPage() {
       </Card>
 
       {editing && (
-        <Card>
+        <OpenedCard
+          key={editing.id}
+          label={`Edit ${editing.email}`}
+        >
           <h3 className="text-sm font-semibold text-slate-800">
             Edit {editing.first_name} {editing.last_name}
           </h3>
@@ -457,6 +486,9 @@ export function AdminUsersPage() {
               </Select>
             </Field>
           </div>
+          {openWorkQuery.isError && (
+            <Alert message="Could not check this person's open work." />
+          )}
           {editRole !== editing.role && work && (
             <ReassignFields
               work={work}
@@ -476,21 +508,28 @@ export function AdminUsersPage() {
             >
               Save changes
             </Button>
-            <Button variant="secondary" onClick={() => setEditing(null)}>
+            <Button variant="secondary" onClick={closePanel}>
               Cancel
             </Button>
           </div>
-        </Card>
+        </OpenedCard>
       )}
 
       {deactivating && (
-        <Card className="border-red-200">
+        <OpenedCard
+          key={deactivating.id}
+          label={`Deactivate ${deactivating.email}`}
+          className="border-red-200"
+        >
           <h3 className="text-sm font-semibold text-slate-800">
             Deactivate {deactivating.first_name} {deactivating.last_name}?
           </h3>
           <p className="mt-1 text-sm text-slate-500">
             Open work must be reassigned before deactivation when required.
           </p>
+          {openWorkQuery.isError && (
+            <Alert message="Could not check this person's open work." />
+          )}
           {work && (
             <ReassignFields
               work={work}
@@ -511,11 +550,11 @@ export function AdminUsersPage() {
             >
               Confirm deactivate
             </Button>
-            <Button variant="secondary" onClick={() => setDeactivating(null)}>
+            <Button variant="secondary" onClick={closePanel}>
               Cancel
             </Button>
           </div>
-        </Card>
+        </OpenedCard>
       )}
     </div>
   );

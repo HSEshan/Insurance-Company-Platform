@@ -31,7 +31,7 @@ const METHOD_HINTS: Record<MfaMethod, string> = {
 
 function SectionTitle({ children }: { children: ReactNode }) {
   return (
-    <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
+    <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
       {children}
     </h3>
   );
@@ -102,7 +102,7 @@ function ContactVerificationCard({
           <div className="flex items-center justify-between gap-2 text-sm">
             <div>
               <p className="text-slate-500">Email</p>
-              <p className="font-medium text-slate-800">{status.email}</p>
+              <p className="wrap-anywhere font-medium text-slate-800">{status.email}</p>
             </div>
             <Badge value={status.email_verified ? "verified" : "not_verified"} />
           </div>
@@ -278,7 +278,7 @@ function TwoFactorCard({
   return (
     <Card>
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
           Two-factor authentication
         </h3>
         <Badge value={status.mfa_enabled ? "on" : "off"} />

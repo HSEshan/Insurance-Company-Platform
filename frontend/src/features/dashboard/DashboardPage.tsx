@@ -77,10 +77,11 @@ export function DashboardPage() {
         {ROLE_LINKS[user.role].map((card) => (
           <Card key={card.title}>
             <p className="text-sm font-medium text-slate-500">{card.title}</p>
-            <p className="mt-1 text-xs text-slate-400">{card.hint}</p>
+            <p className="mt-1 text-xs text-slate-500">{card.hint}</p>
             {card.to && (
               <Link
                 to={card.to}
+                aria-label={`Open ${card.title}`}
                 className="mt-3 inline-block text-sm font-medium text-indigo-600 hover:underline"
               >
                 Open →
@@ -112,7 +113,7 @@ function Kpi({
         {label}
       </p>
       <p className="mt-2 text-2xl font-semibold text-slate-900">{value}</p>
-      {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
     </Card>
   );
 }
@@ -373,7 +374,7 @@ function ManagerPanel() {
         <MonthChart points={data.new_policies_sparkline} />
       </Card>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-700">
           Top agents by policies written
         </div>
@@ -455,7 +456,7 @@ function AgentPanel() {
                   {item.summary || `${item.entity_type} ${item.entity_id.slice(0, 8)}…`}
                 </p>
               </div>
-              <span className="whitespace-nowrap text-xs text-slate-400">
+              <span className="whitespace-nowrap text-xs text-slate-500">
                 {new Date(item.created_at).toLocaleString()}
               </span>
             </li>
@@ -497,7 +498,7 @@ function AdjusterPanel() {
           }
         />
       </div>
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-700">
           Priority queue
         </div>
@@ -536,7 +537,7 @@ function AdjusterPanel() {
                 <td className="px-4 py-2 capitalize">
                   {item.status.replace(/_/g, " ")}
                   {item.days_info_remaining != null && (
-                    <span className="ml-1 text-xs text-amber-600">
+                    <span className="ml-1 text-xs text-amber-700">
                       ({item.days_info_remaining}d left)
                     </span>
                   )}

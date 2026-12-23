@@ -58,7 +58,7 @@ export function LoginPage() {
         <div className="mb-6 flex flex-col items-center gap-2">
           <ShieldCheck className="h-10 w-10 text-indigo-600" />
           <h1 className="text-2xl font-bold text-slate-800">Welcome back</h1>
-          <p className="text-sm text-slate-500">Sign in to your InsureCo account</p>
+          <p className="text-sm text-slate-600">Sign in to your InsureCo account</p>
         </div>
         {challenge ? (
           <MfaChallengeForm

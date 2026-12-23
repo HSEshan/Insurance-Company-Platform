@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { FilePlus2 } from "lucide-react";
 import { api } from "../../lib/api";
-import { Badge, Button, Card, Select } from "../../components/ui";
+import { useListParams } from "../../lib/useListParams";
+import { Badge, buttonClass, Card, Select } from "../../components/ui";
 import { useAuthStore } from "../../stores/authStore";
 import type {
   ClaimListItem,
@@ -15,14 +16,26 @@ import { formatMoney } from "../../types";
 
 const PER_PAGE = 10;
 
+const STATUSES: ClaimStatus[] = [
+  "submitted",
+  "assigned",
+  "investigating",
+  "info_requested",
+  "approved",
+  "rejected",
+  "disputed",
+  "paid",
+  "closed",
+];
+
 export function ClaimsPage() {
   const role = useAuthStore((s) => s.user?.role);
   const canSubmit =
     role === "customer" || role === "agent" || role === "super_admin";
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<ClaimStatus | "">("");
+  const { page, setPage, filter, setFilter } = useListParams();
+  const status = filter("status", STATUSES);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, isPlaceholderData } = useQuery({
     queryKey: ["claims", { page, status }],
     placeholderData: keepPreviousData,
     queryFn: async () => {
@@ -42,17 +55,20 @@ export function ClaimsPage() {
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+  const pastEnd = Boolean(data?.meta) && !isPlaceholderData && page > totalPages;
+  // Rows can leave a filter (or a link can be old), taking the last page along.
+  useEffect(() => {
+    if (pastEnd) setPage(totalPages);
+  });
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-slate-800">Claims</h2>
         {canSubmit && (
-          <Link to="/claims/new">
-            <Button>
-              <FilePlus2 className="h-4 w-4" />
-              File claim
-            </Button>
+          <Link to="/claims/new" className={buttonClass()}>
+            <FilePlus2 className="h-4 w-4" />
+            File claim
           </Link>
         )}
       </div>
@@ -60,33 +76,18 @@ export function ClaimsPage() {
       <Select
         aria-label="Filter by status"
         value={status}
-        onChange={(e) => {
-          setStatus(e.target.value as ClaimStatus | "");
-          setPage(1);
-        }}
+        onChange={(e) => setFilter("status", e.target.value)}
         className="w-52"
       >
         <option value="">All statuses</option>
-        {(
-          [
-            "submitted",
-            "assigned",
-            "investigating",
-            "info_requested",
-            "approved",
-            "rejected",
-            "disputed",
-            "paid",
-            "closed",
-          ] as ClaimStatus[]
-        ).map((s) => (
+        {STATUSES.map((s) => (
           <option key={s} value={s}>
             {s.replace(/_/g, " ")}
           </option>
         ))}
       </Select>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
@@ -101,28 +102,28 @@ export function ClaimsPage() {
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
                   Loading claims…
                 </td>
               </tr>
             )}
             {isError && (
               <tr>
-                <td colSpan={6} className="px-6 py-8 text-center text-red-500">
+                <td colSpan={6} className="px-6 py-8 text-center text-red-600">
                   Failed to load claims.
                 </td>
               </tr>
             )}
             {data && data.items.length === 0 && !isLoading && (
               <tr>
-                <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
                   No claims found.
                 </td>
               </tr>
             )}
             {data?.items.map((c) => (
               <tr key={c.id} className="border-b border-slate-100 last:border-0">
-                <td className="px-6 py-3 font-medium text-slate-800">
+                <td className="whitespace-nowrap px-6 py-3 font-medium text-slate-800">
                   {c.claim_number}
                   {c.fraud_flag && (
                     <span className="ml-2 text-xs font-semibold text-red-600">
@@ -139,10 +140,11 @@ export function ClaimsPage() {
                 <td className="px-6 py-3">
                   {formatMoney(c.estimated_damage)}
                 </td>
-                <td className="px-6 py-3 text-slate-600">{c.incident_date}</td>
+                <td className="whitespace-nowrap px-6 py-3 text-slate-600">{c.incident_date}</td>
                 <td className="px-6 py-3 text-right">
                   <Link
                     to={`/claims/${c.id}`}
+                    aria-label={`View ${c.claim_number}`}
                     className="text-indigo-600 hover:underline"
                   >
                     View
@@ -158,7 +160,7 @@ export function ClaimsPage() {
         <span>{total} total claims</span>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            onClick={() => setPage(page - 1)}
             disabled={page <= 1}
             className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-50"
           >
@@ -168,7 +170,7 @@ export function ClaimsPage() {
             Page {page} of {totalPages}
           </span>
           <button
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            onClick={() => setPage(page + 1)}
             disabled={page >= totalPages}
             className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-50"
           >

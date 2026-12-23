@@ -9,6 +9,7 @@ import {
   Card,
   Field,
   Input,
+  Notice,
   Select,
 } from "../../components/ui";
 import { useAuthStore } from "../../stores/authStore";
@@ -42,7 +43,7 @@ export function ClaimSubmitPage() {
   const [estimate, setEstimate] = useState("");
   const [description, setDescription] = useState("");
 
-  const { data: policies } = useQuery({
+  const { data: policies, isLoading, isError } = useQuery({
     queryKey: ["policies", { forClaim: true, status: "active" }],
     queryFn: () => listAll<PolicyListItem>("/policies", { status: "active" }),
   });
@@ -102,7 +103,14 @@ export function ClaimSubmitPage() {
         </p>
       </div>
 
-      {error && <Alert message={error} />}
+      {error && <Alert reveal message={error} />}
+
+      {isError && (
+        <Alert message="Could not load your policies. Reload the page to try again." />
+      )}
+      {policies?.length === 0 && (
+        <Notice>There are no active policies to file a claim on.</Notice>
+      )}
 
       <Card>
         <form className="space-y-4" onSubmit={handleSubmit}>
@@ -116,7 +124,9 @@ export function ClaimSubmitPage() {
                 if (p) setClaimType(TYPES_BY_POLICY[p.policy_type][0]);
               }}
             >
-              <option value="">Select active policy…</option>
+              <option value="">
+                {isLoading ? "Loading policies…" : "Select active policy…"}
+              </option>
               {policies?.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.policy_number} ({p.policy_type})
@@ -141,6 +151,7 @@ export function ClaimSubmitPage() {
             <Input
               id="incident_date"
               type="date"
+              max="9999-12-31"
               value={incidentDate}
               onChange={(e) => setIncidentDate(e.target.value)}
             />
@@ -155,6 +166,7 @@ export function ClaimSubmitPage() {
           <Field label="Estimated damage (optional)" htmlFor="estimate">
             <Input
               id="estimate"
+              inputMode="decimal"
               value={estimate}
               onChange={(e) => setEstimate(e.target.value)}
               placeholder="2500.00"

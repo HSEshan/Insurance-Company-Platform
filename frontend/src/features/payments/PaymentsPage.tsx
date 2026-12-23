@@ -93,66 +93,66 @@ export function PaymentsPage() {
 
       {error && <Alert message={error} />}
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-6 py-3">Date</th>
-              <th className="px-6 py-3">Reference</th>
-              <th className="px-6 py-3">Type</th>
-              <th className="px-6 py-3">Applied to</th>
-              <th className="px-6 py-3">Customer</th>
-              <th className="px-6 py-3">Amount</th>
-              <th className="px-6 py-3">Status</th>
-              <th className="px-6 py-3" />
+              <th className="px-4 py-3">Date</th>
+              <th className="px-4 py-3">Reference</th>
+              <th className="px-4 py-3">Type</th>
+              <th className="px-4 py-3">Applied to</th>
+              <th className="px-4 py-3">Customer</th>
+              <th className="px-4 py-3">Amount</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3" />
             </tr>
           </thead>
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={8} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={8} className="px-6 py-8 text-center text-slate-500">
                   Loading payments…
                 </td>
               </tr>
             )}
             {isError && (
               <tr>
-                <td colSpan={8} className="px-6 py-8 text-center text-red-500">
+                <td colSpan={8} className="px-6 py-8 text-center text-red-600">
                   Failed to load payments.
                 </td>
               </tr>
             )}
             {data && data.items.length === 0 && !isLoading && (
               <tr>
-                <td colSpan={8} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={8} className="px-6 py-8 text-center text-slate-500">
                   No payments found.
                 </td>
               </tr>
             )}
             {data?.items.map((p) => (
               <tr key={p.id} className="border-b border-slate-100 last:border-0">
-                <td className="px-6 py-3 text-slate-600">
+                <td className="px-4 py-3 text-slate-600">
                   {new Date(p.created_at).toLocaleDateString()}
                 </td>
-                <td className="px-6 py-3 font-mono text-xs text-slate-500">
+                <td className="px-4 py-3 font-mono text-xs text-slate-500">
                   {p.reference_number ?? "—"}
                 </td>
-                <td className="px-6 py-3">
+                <td className="px-4 py-3">
                   <Badge value={p.payment_type} />
                 </td>
-                <td className="px-6 py-3 text-slate-700">
+                <td className="whitespace-nowrap px-4 py-3 text-slate-700">
                   {p.policy_number ?? p.claim_number ?? "—"}
                 </td>
-                <td className="px-6 py-3 text-slate-600">
+                <td className="px-4 py-3 text-slate-600">
                   {p.customer_name ?? "—"}
                 </td>
-                <td className="px-6 py-3 font-medium text-slate-800">
+                <td className="px-4 py-3 font-medium text-slate-800">
                   {formatMoney(p.amount)}
                 </td>
-                <td className="px-6 py-3">
+                <td className="px-4 py-3">
                   <Badge value={p.status} />
                 </td>
-                <td className="px-6 py-3 text-right">
+                <td className="px-4 py-3 text-right">
                   <ReceiptButton payment={p} onError={setError} />
                 </td>
               </tr>

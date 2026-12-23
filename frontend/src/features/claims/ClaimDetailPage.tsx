@@ -20,7 +20,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return (
     <div className="grid grid-cols-3 gap-2 border-b border-slate-100 py-2 text-sm last:border-0">
       <dt className="text-slate-500">{label}</dt>
-      <dd className="col-span-2 text-slate-800">{children}</dd>
+      <dd className="col-span-2 min-w-0 whitespace-pre-wrap wrap-anywhere text-slate-800">{children}</dd>
     </div>
   );
 }
@@ -66,7 +66,7 @@ function ClaimLifecycleStrip({ status }: { status: Claim["status"] }) {
                   ? "bg-indigo-600 text-white"
                   : done
                     ? "bg-indigo-50 text-indigo-700"
-                    : "bg-slate-50 text-slate-400"
+                    : "bg-slate-50 text-slate-500"
               }`}
             >
               {step.replace(/_/g, " ")}
@@ -112,7 +112,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
     },
   });
 
-  const { data: adjusters } = useQuery({
+  const { data: adjusters, isError: adjustersFailed } = useQuery({
     queryKey: ["adjusters"],
     enabled: isManagerUp,
     queryFn: async () => {
@@ -151,8 +151,9 @@ function ClaimDetail({ id }: { id: string | undefined }) {
   });
 
   if (isLoading) return <p className="text-slate-500">Loading claim…</p>;
-  if (isError || !claim)
-    return <p className="text-red-600">Failed to load claim.</p>;
+  // A failed refresh keeps what is loaded, and anything typed below it.
+  if (!claim)
+    return <p role="alert" className="text-red-600">Failed to load claim.</p>;
 
   const openStatuses = ["assigned", "investigating", "info_requested"];
 
@@ -180,7 +181,10 @@ function ClaimDetail({ id }: { id: string | undefined }) {
         </div>
       </div>
 
-      {error && <Alert message={error} />}
+      {error && <Alert reveal message={error} />}
+      {isError && (
+        <Alert message="Could not refresh this claim. It may be out of date." />
+      )}
 
       <ClaimLifecycleStrip status={claim.status} />
 
@@ -228,7 +232,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
                 <span className="capitalize">{n.note_type.replace(/_/g, " ")}</span>
                 <span>{new Date(n.created_at).toLocaleString()}</span>
               </div>
-              <p className="mt-1 text-slate-800">{n.body}</p>
+              <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-slate-800">{n.body}</p>
             </li>
           ))}
         </ul>
@@ -237,6 +241,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
       {isManagerUp && claim.status === "submitted" && (
         <Card className="space-y-3">
           <h3 className="text-sm font-semibold text-slate-800">Assign adjuster</h3>
+          {adjustersFailed && <Alert message="Could not load the adjusters." />}
           <Field label="Adjuster" htmlFor="adj">
             <Select
               id="adj"
@@ -293,6 +298,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
             <Field label="Approve amount" htmlFor="amt">
               <Input
                 id="amt"
+                inputMode="decimal"
                 value={approveAmount}
                 onChange={(e) => setApproveAmount(e.target.value)}
               />

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
-import { account, button, failure, field, ok, page } from "../../test/page";
+import { account, button, failure, field, ok, page, testClient } from "../../test/page";
 import { API, server } from "../../test/server";
 
 import { AdminUsersPage } from "./AdminUsersPage";
@@ -15,14 +15,14 @@ const staff = [
   { ...account, id: "inactive", role: "manager", is_active: false, first_name: "Inactive", email: "off@example.test" },
 ];
 
-async function start() {
+async function start(client = testClient()) {
   server.use(
     http.get(users, () => ok(staff)),
     http.get(users + "/target/open-work", () => ok({
       policies: 1, open_claims: 2, requires_agent_reassign: true, requires_adjuster_reassign: true,
     })),
   );
-  const user = page(<AdminUsersPage />, "super_admin");
+  const user = page(<AdminUsersPage />, "super_admin", "/", "/", client);
   const row = within(await screen.findByRole("row", { name: /Test Fixture/ }));
   return { user, row };
 }
@@ -140,4 +140,49 @@ describe("AdminUsersPage", () => {
     expect(field("Reassign policies to")).toHaveValue("agent");
     expect(field("Reassign claims to")).toHaveValue("adjuster");
   });
+});
+
+it("moves focus to what a row button opens, and back again on Cancel", async () => {
+  server.use(http.post(users + "/target/reset-password", () =>
+    ok({ user: target, temporary_password: "temporary-test", email_sent: false })));
+  const { user, row } = await start();
+  const edit = row.getByRole("button", { name: "Edit" });
+  await user.click(edit);
+  expect(screen.getByRole("group", { name: `Edit ${target.email}` })).toHaveFocus();
+  await user.click(button("Cancel"));
+  expect(edit).toHaveFocus();
+  await user.click(row.getByRole("button", { name: "Deactivate" }));
+  expect(screen.getByRole("group", { name: `Deactivate ${target.email}` })).toHaveFocus();
+  await user.click(row.getByRole("button", { name: "Reset pwd" }));
+  expect(await screen.findByRole("group", { name: /Temporary password/ })).toHaveFocus();
+});
+
+it("says when no staff match the filters", async () => {
+  server.use(http.get(users, () => ok([])));
+  page(<AdminUsersPage />, "super_admin");
+  expect(await screen.findByText("No staff match these filters.")).toBeVisible();
+});
+
+it("checks open work again after a hand-over", async () => {
+  let checks = 0;
+  const client = testClient();
+  // As in the app: what was fetched moments ago is not fetched again by itself.
+  client.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } });
+  const { user, row } = await start(client);
+  server.use(
+    http.get(users + "/target/open-work", () => {
+      checks++;
+      return ok({ policies: 1, open_claims: 0, requires_agent_reassign: true, requires_adjuster_reassign: false });
+    }),
+    http.patch(users + "/target", () => ok(target)),
+  );
+  const deactivate = () => user.click(row.getByRole("button", { name: "Deactivate" }));
+  await deactivate();
+  await screen.findByText(/Open work: 1 policy/);
+  await user.click(button("Cancel"));
+  await user.click(row.getByRole("button", { name: "Edit" }));
+  await user.click(button("Save changes"));
+  await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+  await deactivate();
+  await waitFor(() => expect(checks).toBe(2));
 });

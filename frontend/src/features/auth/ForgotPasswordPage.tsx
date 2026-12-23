@@ -43,7 +43,7 @@ export function ForgotPasswordPage() {
         <div className="mb-6 flex flex-col items-center gap-2">
           <ShieldCheck className="h-10 w-10 text-indigo-600" />
           <h1 className="text-2xl font-bold text-slate-800">Forgot your password?</h1>
-          <p className="text-center text-sm text-slate-500">
+          <p className="text-center text-sm text-slate-600">
             Enter your email and we&apos;ll send you a link to choose a new one.
           </p>
         </div>

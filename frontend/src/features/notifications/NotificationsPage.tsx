@@ -30,7 +30,12 @@ export function NotificationsPage() {
     },
   });
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["notifications"] });
+  const invalidate = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["notifications"] }),
+      // The customer dashboard shows the unread count too.
+      qc.invalidateQueries({ queryKey: ["reports", "customer"] }),
+    ]);
 
   const markRead = useMutation({
     mutationFn: async (id: string) => {
@@ -115,7 +120,7 @@ export function NotificationsPage() {
                 )}
               </p>
               <p className="mt-1 text-sm text-slate-600">{n.body}</p>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-500">
                 {new Date(n.created_at).toLocaleString()}
                 {n.sent_via_email ? " · emailed" : ""}
               </p>

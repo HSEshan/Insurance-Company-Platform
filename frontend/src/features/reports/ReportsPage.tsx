@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
 import { saveBlob } from "../../lib/download";
-import { Button, Card } from "../../components/ui";
+import { Alert, Button, Card } from "../../components/ui";
 import type { Envelope, LossRatioRow } from "../../types";
 import { formatMoney } from "../../types";
 
@@ -23,7 +23,7 @@ export function ReportsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const { data: lossRows } = useQuery({
+  const { data: lossRows, isLoading, isError } = useQuery({
     queryKey: ["reports", "loss-ratio"],
     queryFn: async () => {
       const res = await api.get<Envelope<LossRatioRow[]>>("/reports/loss-ratio");
@@ -83,7 +83,7 @@ export function ReportsPage() {
         </p>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <Alert message={error} />}
 
       <div className="grid gap-4 md:grid-cols-2">
         {reports.map((report) => (
@@ -103,7 +103,7 @@ export function ReportsPage() {
         ))}
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <div className="border-b border-slate-200 px-4 py-3 text-sm font-medium text-slate-700">
           Loss ratio by line (12 months)
         </div>
@@ -117,6 +117,27 @@ export function ReportsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
+            {isLoading && (
+              <tr>
+                <td colSpan={4} className="px-4 py-4 text-slate-500">
+                  Loading…
+                </td>
+              </tr>
+            )}
+            {isError && (
+              <tr>
+                <td colSpan={4} role="alert" className="px-4 py-4 text-red-600">
+                  Could not load the loss ratio.
+                </td>
+              </tr>
+            )}
+            {lossRows?.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-4 text-slate-500">
+                  No premium or claims in this period.
+                </td>
+              </tr>
+            )}
             {(lossRows ?? []).map((row) => (
               <tr key={row.policy_type}>
                 <td className="px-4 py-2 capitalize">{row.policy_type}</td>

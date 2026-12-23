@@ -6,7 +6,7 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -184,7 +184,35 @@ async def validation_exception_handler(
     )
 
 
-app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+def _contains_nul(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_contains_nul(item) for item in value)
+    return isinstance(value, str) and "\x00" in value
+
+
+async def reject_nul(request: Request) -> None:
+    location = "query"
+    if not any("\x00" in k or "\x00" in v for k, v in request.query_params.multi_items()):
+        # FastAPI has already parsed and cached JSON for body routes. Skip file streams.
+        media = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        is_json = not media or media == "application/json" or (
+            media.startswith("application/") and media.endswith("+json")
+        )
+        if not is_json or not request.scope["route"].body_field:
+            return
+        if not await request.body() or not _contains_nul(await request.json()):
+            return
+        location = "body"
+    raise RequestValidationError(
+        [{"loc": [location], "msg": "NUL characters are not allowed.", "type": "value_error"}]
+    )
+
+
+app.include_router(
+    api_router, prefix=settings.API_V1_PREFIX, dependencies=[Depends(reject_nul)]
+)
 
 
 @app.get("/", tags=["health"], summary="API index", description="Name and docs link.")

@@ -29,7 +29,7 @@ from app.schemas.report import (
     LossRatioRow,
     ManagerDashboard,
 )
-from app.services import report_service
+from app.services import customer_service, report_service
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -185,5 +185,6 @@ async def customer_policy_history(
     _: User = Depends(require_roles(*AGENT_AND_UP)),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
+    await customer_service.get_customer(db, customer_id)
     body = await report_service.export_customer_policy_history_csv(db, customer_id)
     return _csv_response(body, "customer-policy-history.csv")

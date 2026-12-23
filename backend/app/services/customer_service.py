@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql import ColumnElement
@@ -14,7 +14,7 @@ from app.core.security import encrypt_pii, hash_password
 from app.core.text_search import LIKE_ESCAPE, escape_like
 from app.models.audit import AuditLog
 from app.models.billing import Payment, PremiumSchedule
-from app.models.claim import Claim
+from app.models.claim import Claim, ClaimNote
 from app.models.customer import Customer
 from app.models.document import Document
 from app.models.enums import UserRole
@@ -179,6 +179,23 @@ def customer_audit_scope(customer: Customer) -> ColumnElement[bool]:
     cid = customer.id
     policy_ids = select(Policy.id).where(Policy.customer_id == cid)
 
+    claim_ids = select(Claim.id).where(Claim.customer_id == cid)
+
+    def owned_snapshot(snapshot) -> ColumnElement[bool]:
+        kind = snapshot["owner_type"].astext
+        owner = snapshot["owner_id"].astext
+        # Compare as text so a malformed historical id cannot break the page.
+        return or_(
+            and_(kind == "customer", owner == str(cid)),
+            *(
+                and_(
+                    kind == name,
+                    owner.in_(select(cast(model.id, String)).where(model.customer_id == cid)),
+                )
+                for name, model in (("quote", Quote), ("policy", Policy), ("claim", Claim))
+            ),
+        )
+
     def entity(entity_type: str, ids) -> ColumnElement[bool]:
         return and_(AuditLog.entity_type == entity_type, AuditLog.entity_id.in_(ids))
 
@@ -195,13 +212,19 @@ def customer_audit_scope(customer: Customer) -> ColumnElement[bool]:
             "premium_schedule",
             select(PremiumSchedule.id).where(PremiumSchedule.policy_id.in_(policy_ids)),
         ),
-        entity("claim", select(Claim.id).where(Claim.customer_id == cid)),
+        entity("claim", claim_ids),
+        entity("claim_note", select(ClaimNote.id).where(ClaimNote.claim_id.in_(claim_ids))),
         entity("payment", select(Payment.id).where(Payment.customer_id == cid)),
         entity(
             "document",
             select(Document.id).where(
                 document_service.customer_documents_condition(cid)
             ),
+        ),
+        and_(
+            AuditLog.entity_type == "document",
+            ~select(Document.id).where(Document.id == AuditLog.entity_id).exists(),
+            or_(owned_snapshot(AuditLog.old_value), owned_snapshot(AuditLog.new_value)),
         ),
     )
 

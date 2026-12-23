@@ -453,3 +453,44 @@ async def test_customer_update_audits_only_changed_fields(monkeypatch) -> None:
 
     (updated,) = recorded
     assert updated["new_value"] == {"fields": ["zip"]}
+
+
+def test_audit_scope_limits_notes_to_owned_claims() -> None:
+    customer = _customer()
+    scope = _sql(customer_service.customer_audit_scope(customer))
+    assert "audit_logs.entity_type = 'claim_note'" in scope
+    assert "claim_notes.claim_id IN (SELECT claims.id" in scope
+    assert f"claims.customer_id = '{customer.id}'" in scope
+
+
+def test_audit_scope_checks_deleted_document_owners() -> None:
+    customer = _customer()
+    scope = _sql(customer_service.customer_audit_scope(customer))
+    for snapshot in ("old_value", "new_value"):
+        for field in ("owner_type", "owner_id"):
+            assert f"audit_logs.{snapshot} ->> '{field}'" in scope
+    assert "NOT (EXISTS" in scope
+    assert f"= '{customer.id}'" in scope
+
+
+def test_nul_input_in_search(client) -> None:
+    _as(make_user(role=UserRole.manager), None)
+    response = client.get(PREFIX, params={"search": "a\x00b"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_nul_input_in_body(client) -> None:
+    _as(make_user(role=UserRole.manager), None)
+    response = client.patch(f"{PREFIX}/{uuid.uuid4()}", json={"phone": "1\x002"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_missing_policy_history_customer(client) -> None:
+    _as(make_user(role=UserRole.agent), None)
+    response = client.get(
+        "/api/v1/reports/customer-policy-history", params={"customer_id": str(uuid.uuid4())}
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "CUSTOMER_NOT_FOUND"

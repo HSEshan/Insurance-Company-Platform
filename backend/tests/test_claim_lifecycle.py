@@ -221,26 +221,28 @@ async def test_customer_files_on_own_policy_and_claim_is_bound_to_policy_owner()
     }
 
 
-async def test_risky_submission_is_flagged_with_an_internal_note() -> None:
+@pytest.mark.parametrize("role", [UserRole.customer, UserRole.agent])
+async def test_risky_submission_is_flagged_with_an_internal_note(role) -> None:
     policy = make_policy(effective=date.today() - timedelta(days=5))
-    db = FakeSession(policy, 3)  # policy, then 3 prior claims in 12 months
+    filer = make_user(role)
+    profiles = [customer_for(filer, policy)] if role == UserRole.customer else []
+    db = FakeSession(policy, *profiles, 3)
 
     async def flush():
         for row in db.added:
             row.id = row.id or uuid.uuid4()
 
     db.flush = flush
-    agent = make_user(UserRole.agent)
     claim = await claim_service.submit_claim(
         db,
-        agent,
+        filer,
         claim_payload(
             policy,
             incident_date=date.today() - timedelta(days=1),
             estimated_damage=Decimal("75000"),
         ),
     )
-    assert_note_event(db, agent)
+    assert_note_event(db, None)
     assert claim.fraud_flag is True
     notes = [o for o in db.added if isinstance(o, ClaimNote)]
     assert len(notes) == 1
@@ -381,7 +383,9 @@ def assert_note_event(db, actor):
         o for o in db.added if isinstance(o, AuditLog) and o.entity_type == "claim_note"
     ]
     assert event.entity_id == note.id and note.id is not None
-    assert (event.actor_id, event.actor_role) == (actor.id, actor.role)
+    assert (event.actor_id, event.actor_role) == (
+        (actor.id, actor.role) if actor else (None, None)
+    )
     assert event.new_value == {
         "claim_id": str(note.claim_id),
         "note_type": note.note_type.value,

@@ -379,7 +379,7 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
     if signals:
         await _insert_note(
             db,
-            actor,
+            None,
             ClaimNote(
                 claim_id=claim.id,
                 author_id=None,

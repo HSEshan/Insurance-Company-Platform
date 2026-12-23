@@ -173,11 +173,14 @@ async def http_exception_handler(_: Request, exc: StarletteHTTPException) -> JSO
 async def validation_exception_handler(
     _: Request, exc: RequestValidationError
 ) -> JSONResponse:
+    # ``input`` is what the client sent: a missing field makes it the whole body,
+    # passwords and SSN included, and a NaN in it can't be written as JSON.
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
     return _error_response(
         422,
         "VALIDATION_ERROR",
         "Request validation failed.",
-        {"errors": jsonable_encoder(exc.errors())},
+        {"errors": jsonable_encoder(errors)},
     )
 
 

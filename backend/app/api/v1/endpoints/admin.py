@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import SUPER_ADMIN_ONLY, require_roles
+from app.api.deps import MAX_PAGE, SUPER_ADMIN_ONLY, require_roles
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import UserRole
@@ -36,7 +36,7 @@ router = APIRouter(prefix="/admin/users", tags=["admin"])
 async def list_staff(
     role: UserRole | None = Query(None),
     include_inactive: bool = Query(True),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(50, ge=1, le=200),
     _: User = Depends(require_roles(*SUPER_ADMIN_ONLY)),
     db: AsyncSession = Depends(get_db),

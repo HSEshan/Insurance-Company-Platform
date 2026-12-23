@@ -7,7 +7,13 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AGENT_AND_UP, MANAGER_AND_UP, get_current_user, require_roles
+from app.api.deps import (
+    AGENT_AND_UP,
+    MANAGER_AND_UP,
+    MAX_PAGE,
+    get_current_user,
+    require_roles,
+)
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import DocumentOwnerType, PolicyStatus, PolicyType, UserRole
@@ -39,7 +45,7 @@ router = APIRouter(prefix="/policies", tags=["policies"])
     responses=error_responses(401, 403, 422),
 )
 async def list_policies(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     status_filter: PolicyStatus | None = Query(None, alias="status"),
     policy_type: PolicyType | None = Query(None),

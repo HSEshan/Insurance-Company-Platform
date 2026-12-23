@@ -31,6 +31,9 @@ ADJUSTER_AND_UP: set[UserRole] = {
 MANAGER_AND_UP: set[UserRole] = {UserRole.manager, UserRole.super_admin}
 SUPER_ADMIN_ONLY: set[UserRole] = {UserRole.super_admin}
 
+# Upper bound on ``page`` so a huge value can't become a huge OFFSET.
+MAX_PAGE = 10_000
+
 
 def _unauthorized(message: str = "Could not validate credentials") -> HTTPException:
     return HTTPException(

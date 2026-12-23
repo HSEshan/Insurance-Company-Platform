@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import MANAGER_AND_UP, require_roles
+from app.api.deps import MANAGER_AND_UP, MAX_PAGE, require_roles
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.user import User
@@ -39,7 +39,7 @@ async def list_audit_logs(
     ),
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(50, ge=1, le=200),
     _: User = Depends(require_roles(*MANAGER_AND_UP)),
     db: AsyncSession = Depends(get_db),

@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AGENT_AND_UP, get_current_user, require_roles
+from app.api.deps import AGENT_AND_UP, MAX_PAGE, get_current_user, require_roles
 from app.api.idempotency import CreateSubmission
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
@@ -102,7 +102,7 @@ async def rate_life_quote(
     responses=error_responses(401, 403, 422),
 )
 async def list_quotes(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=MAX_PAGE),
     per_page: int = Query(20, ge=1, le=100),
     status_filter: QuoteStatus | None = Query(None, alias="status"),
     policy_type: PolicyType | None = Query(None),

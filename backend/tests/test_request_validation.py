@@ -68,3 +68,15 @@ async def test_impossible_claim_amount_is_a_422(as_role, client, value) -> None:
     assert response.status_code == 422
     [error] = response.json()["error"]["details"]["errors"]
     assert error["loc"] == ["body", "estimated_damage"]
+
+
+def test_every_page_number_is_bounded() -> None:
+    """An unbounded page becomes an OFFSET too large for Postgres, i.e. a 500."""
+    unbounded = [
+        path
+        for path, item in app.openapi()["paths"].items()
+        for operation in item.values()
+        for param in operation.get("parameters", [])
+        if param["name"] == "page" and "maximum" not in param["schema"]
+    ]
+    assert unbounded == []

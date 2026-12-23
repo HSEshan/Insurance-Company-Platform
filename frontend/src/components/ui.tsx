@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -124,11 +124,39 @@ export function Card({
   );
 }
 
-export function Alert({ message }: { message: string }) {
+/** A card that opens in answer to a click elsewhere: it takes focus and scrolls into view. */
+export function OpenedCard({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    ref.current?.scrollIntoView?.({ block: "center" });
+  }, []);
+  return (
+    <div ref={ref} role="group" aria-label={label} tabIndex={-1} className="focus:outline-none">
+      <Card className={className}>{children}</Card>
+    </div>
+  );
+}
+
+/** `reveal` scrolls to the message, for pages where the button is far below it. */
+export function Alert({ message, reveal = false }: { message: string; reveal?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reveal) ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [message, reveal]);
   return (
     <div
+      ref={ref}
       role="alert"
-      className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+      className="rounded-lg border border-red-200 bg-red-50 scroll-mt-4 px-3 py-2 text-sm text-red-700"
     >
       {message}
     </div>

@@ -112,7 +112,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
     },
   });
 
-  const { data: adjusters } = useQuery({
+  const { data: adjusters, isError: adjustersFailed } = useQuery({
     queryKey: ["adjusters"],
     enabled: isManagerUp,
     queryFn: async () => {
@@ -151,8 +151,9 @@ function ClaimDetail({ id }: { id: string | undefined }) {
   });
 
   if (isLoading) return <p className="text-slate-500">Loading claim…</p>;
-  if (isError || !claim)
-    return <p className="text-red-600">Failed to load claim.</p>;
+  // A failed refresh keeps what is loaded, and anything typed below it.
+  if (!claim)
+    return <p role="alert" className="text-red-600">Failed to load claim.</p>;
 
   const openStatuses = ["assigned", "investigating", "info_requested"];
 
@@ -180,7 +181,10 @@ function ClaimDetail({ id }: { id: string | undefined }) {
         </div>
       </div>
 
-      {error && <Alert message={error} />}
+      {error && <Alert reveal message={error} />}
+      {isError && (
+        <Alert message="Could not refresh this claim. It may be out of date." />
+      )}
 
       <ClaimLifecycleStrip status={claim.status} />
 
@@ -237,6 +241,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
       {isManagerUp && claim.status === "submitted" && (
         <Card className="space-y-3">
           <h3 className="text-sm font-semibold text-slate-800">Assign adjuster</h3>
+          {adjustersFailed && <Alert message="Could not load the adjusters." />}
           <Field label="Adjuster" htmlFor="adj">
             <Select
               id="adj"
@@ -293,6 +298,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
             <Field label="Approve amount" htmlFor="amt">
               <Input
                 id="amt"
+                inputMode="decimal"
                 value={approveAmount}
                 onChange={(e) => setApproveAmount(e.target.value)}
               />

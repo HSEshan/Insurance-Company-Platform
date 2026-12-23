@@ -52,6 +52,9 @@ function ChatPanel({ context }: ChatWidgetProps) {
   const [typing, setTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const launcherRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpen = useRef(false);
   const startPromiseRef = useRef<Promise<ChatSession> | null>(null);
 
   useEffect(() => {
@@ -61,6 +64,15 @@ function ChatPanel({ context }: ChatWidgetProps) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [session?.messages, typing, open]);
+
+  // Opening removes the launcher and closing removes the panel, so focus has to
+  // be handed over. The box is disabled until the session exists.
+  const ready = open && (!!session || !busy);
+  useEffect(() => {
+    if (ready) inputRef.current?.focus();
+    else if (!open && wasOpen.current) launcherRef.current?.focus();
+    wasOpen.current = open;
+  }, [ready, open]);
 
   async function ensureSession(): Promise<ChatSession> {
     if (sessionRef.current) return sessionRef.current;
@@ -130,16 +142,26 @@ function ChatPanel({ context }: ChatWidgetProps) {
     } catch (err) {
       setError(getErrorMessage(err, "Could not send message."));
       const id = sessionRef.current?.id;
+      let delivered = false;
       if (id) {
         try {
           const res = await api.get<Envelope<ChatSession>>(
             `/chat/sessions/${id}`,
           );
-          setSession(res.data.data!);
+          const server = res.data.data!;
+          setSession(server);
+          delivered =
+            server.messages.filter((m) => m.role === "user").at(-1)?.body === text;
         } catch {
-          /* keep optimistic state */
+          // Drop the optimistic copy: the text goes back in the box below.
+          setSession((prev) =>
+            prev
+              ? { ...prev, messages: prev.messages.filter((m) => !m.id.startsWith("local-")) }
+              : prev,
+          );
         }
       }
+      if (!delivered) setDraft((current) => current || text);
     } finally {
       setTyping(false);
       setBusy(false);
@@ -194,7 +216,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
             </button>
           </header>
 
-          <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
+          <div role="log" aria-label="Chat messages" className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
             {(session?.messages ?? []).map((msg) => (
               <ChatBubble key={msg.id} role={msg.role} body={msg.body} />
             ))}
@@ -204,7 +226,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
               </p>
             )}
             {error && (
-              <p className="rounded border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
+              <p role="alert" className="rounded border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
                 {error}
               </p>
             )}
@@ -224,6 +246,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
             )}
             <form className="flex gap-2" onSubmit={(e) => void sendMessage(e)}>
               <input
+                ref={inputRef}
                 className="min-w-0 flex-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
                 aria-label="Message"
                 placeholder="Type a message…"
@@ -248,6 +271,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
 
       {!open && (
         <button
+          ref={launcherRef}
           type="button"
           onClick={() => void openChat()}
           className="flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2.5 text-sm font-medium text-white shadow-md hover:bg-indigo-700"
@@ -273,7 +297,7 @@ function ChatBubble({ role, body }: { role: string; body: string }) {
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[85%] rounded-md px-2.5 py-1.5 text-sm leading-snug ${
+        className={`max-w-[85%] wrap-anywhere rounded-md px-2.5 py-1.5 text-sm leading-snug ${
           mine ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-800"
         }`}
       >

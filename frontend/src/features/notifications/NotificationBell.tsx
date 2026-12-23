@@ -39,6 +39,8 @@ export function NotificationBell() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["notifications"] });
+      // The customer dashboard shows the unread count too.
+      qc.invalidateQueries({ queryKey: ["reports", "customer"] });
     },
   });
 

@@ -3,6 +3,7 @@ import { http } from "msw";
 import { expect, it } from "vitest";
 import { button, ok, page, testClient } from "../test/page";
 import { API, server } from "../test/server";
+import { NotificationBell } from "./notifications/NotificationBell";
 import { PolicyDetailPage } from "./policies/PolicyDetailPage";
 import { QuoteDetailPage } from "./quotes/QuoteDetailPage";
 import { QuoteWizardPage } from "./quotes/QuoteWizardPage";
@@ -53,4 +54,18 @@ it("refetches policy counts after a policy is reinstated", async () => {
   const user = page(<PolicyDetailPage />, "manager", "/policies/:id", "/policies/p", client);
   await user.click(await screen.findByRole("button", { name: "Reinstate to active" }));
   await waitFor(() => expect(stale()).toEqual(["policies", "reports"]));
+});
+
+it("refreshes the dashboard's unread count after a notification is read", async () => {
+  server.use(
+    http.get(`${API}/notifications`, () => ok([{ id: "n", title: "Notice", is_read: false }])),
+    http.get(`${API}/notifications/unread-count`, () => ok({ unread: 1 })),
+    http.post(`${API}/notifications/n/read`, () => ok({})),
+  );
+  const client = testClient();
+  client.setQueryData(["reports", "customer"], {});
+  const user = page(<NotificationBell />, "customer", "/", "/", client);
+  await user.click(button("Notifications"));
+  await user.click(await screen.findByRole("button", { name: /Notice/ }));
+  await waitFor(() => expect(client.getQueryState(["reports", "customer"])?.isInvalidated).toBe(true));
 });

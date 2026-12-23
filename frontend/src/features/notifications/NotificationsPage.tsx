@@ -30,7 +30,12 @@ export function NotificationsPage() {
     },
   });
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["notifications"] });
+  const invalidate = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["notifications"] }),
+      // The customer dashboard shows the unread count too.
+      qc.invalidateQueries({ queryKey: ["reports", "customer"] }),
+    ]);
 
   const markRead = useMutation({
     mutationFn: async (id: string) => {

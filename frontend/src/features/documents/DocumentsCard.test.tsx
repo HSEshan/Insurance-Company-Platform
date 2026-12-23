@@ -178,3 +178,18 @@ it("keeps the loaded list on screen when a refresh fails", async () => {
   expect(await screen.findByText(/may be out of date/)).toBeVisible();
   expect(screen.getByRole("cell", { name: metadata.file_name })).toBeVisible();
 });
+
+it("accepts an iPhone photo when the browser does not know its type", async () => {
+  let sent: unknown;
+  server.use(
+    http.get(docs, () => ok([])),
+    http.post(docs + "/presign-upload", async ({ request }) => {
+      sent = await request.json();
+      return failure("stop here");
+    }),
+  );
+  const user = await openCard();
+  await user.upload(field("File"), new File(["abc"], "IMG_0001.HEIC", { type: "" }));
+  await screen.findByText("stop here");
+  expect(sent).toMatchObject({ file_name: "IMG_0001.HEIC", mime_type: "image/heic" });
+});

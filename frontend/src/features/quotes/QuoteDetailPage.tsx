@@ -73,8 +73,9 @@ function QuoteDetail({ id }: { id: string | undefined }) {
   });
 
   if (isLoading) return <p className="text-slate-500">Loading quote…</p>;
-  if (isError || !quote)
-    return <p className="text-red-600">Failed to load quote.</p>;
+  // A failed refresh keeps what is loaded, and anything typed below it.
+  if (!quote)
+    return <p role="alert" className="text-red-600">Failed to load quote.</p>;
 
   const run = (suffix: string) =>
     action.mutate(`/quotes/${quote.id}${suffix}`);
@@ -96,7 +97,10 @@ function QuoteDetail({ id }: { id: string | undefined }) {
         <Badge value={quote.status} />
       </div>
 
-      {error && <Alert message={error} />}
+      {error && <Alert reveal message={error} />}
+      {isError && (
+        <Alert message="Could not refresh this quote. It may be out of date." />
+      )}
 
       <Card>
         <dl>

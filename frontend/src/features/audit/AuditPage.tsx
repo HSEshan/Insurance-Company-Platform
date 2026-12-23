@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api";
 import { saveBlob } from "../../lib/download";
-import { Button, Card, Input, Select } from "../../components/ui";
+import { Alert, Button, Card, Input, Select } from "../../components/ui";
 import type { AuditLog, Envelope, Meta } from "../../types";
 
 const PER_PAGE = 25;
@@ -14,7 +14,9 @@ const ENTITY_TYPES = [
   "quote",
   "policy",
   "claim",
+  "claim_note",
   "payment",
+  "premium_schedule",
   "document",
   "endorsement",
 ];
@@ -32,6 +34,7 @@ export function AuditPage() {
   const [action, setAction] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const { data, isLoading, isError } = useQuery({
@@ -60,6 +63,7 @@ export function AuditPage() {
 
   async function handleExport() {
     setExportError(null);
+    setExporting(true);
     try {
       const res = await api.get("/audit/export", {
         params: {
@@ -73,6 +77,8 @@ export function AuditPage() {
       saveBlob(res.data as Blob, "audit-log-export.csv");
     } catch (error) {
       setExportError(getErrorMessage(error));
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -85,14 +91,14 @@ export function AuditPage() {
             Append-only trail of privileged writes and authentication events.
           </p>
         </div>
-        <Button variant="secondary" onClick={handleExport}>
+        <Button variant="secondary" loading={exporting} onClick={handleExport}>
           <Download className="h-4 w-4" />
           Export CSV
         </Button>
       </div>
 
       {exportError && (
-        <p className="text-sm text-red-600">{exportError}</p>
+        <Alert message={exportError} />
       )}
 
       <div className="flex flex-wrap gap-3">
@@ -108,7 +114,7 @@ export function AuditPage() {
           <option value="">All entities</option>
           {ENTITY_TYPES.map((t) => (
             <option key={t} value={t}>
-              {t}
+              {t.replace(/_/g, " ")}
             </option>
           ))}
         </Select>
@@ -124,6 +130,7 @@ export function AuditPage() {
         />
         <Input
           type="date"
+          max="9999-12-31"
           aria-label="From date"
           value={dateFrom}
           onChange={(e) => {
@@ -134,6 +141,7 @@ export function AuditPage() {
         />
         <Input
           type="date"
+          max="9999-12-31"
           aria-label="To date"
           value={dateTo}
           onChange={(e) => {

@@ -28,6 +28,25 @@ const ACCEPTED_MIME_TYPES = [
   "text/plain",
 ];
 
+// Windows has no type for some of these (iPhone HEIC photos above all), so the
+// browser reports "". The server still checks what we send against its list.
+const MIME_BY_EXTENSION: Record<string, string> = {
+  heic: "image/heic",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  pdf: "application/pdf",
+  png: "image/png",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  txt: "text/plain",
+  webp: "image/webp",
+};
+
+function mimeType(file: File): string {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return file.type || MIME_BY_EXTENSION[extension] || "";
+}
+
 const DOCUMENT_TYPE_LABELS: Record<DocumentType, string> = {
   policy_pdf: "Declaration page",
   claim_decision_letter: "Decision letter",
@@ -127,7 +146,7 @@ export function DocumentsCard({
           owner_id: ownerId,
           document_type: documentType,
           file_name: file.name,
-          mime_type: file.type,
+          mime_type: mimeType(file),
           file_size_bytes: file.size,
         },
       );
@@ -137,7 +156,7 @@ export function DocumentsCard({
       // bare axios call: our api instance attaches an Authorization header,
       // which would invalidate the presigned URL's query-string signature.
       await axios.put(slot.upload_url, file, {
-        headers: { "Content-Type": file.type },
+        headers: { "Content-Type": mimeType(file) },
       });
 
       await api.post<Envelope<DocumentRecord>>("/documents", {
@@ -145,7 +164,7 @@ export function DocumentsCard({
         owner_id: ownerId,
         document_type: documentType,
         file_name: file.name,
-        mime_type: file.type,
+        mime_type: mimeType(file),
         storage_bucket: slot.storage_bucket,
         storage_key: slot.storage_key,
         file_size_bytes: file.size,
@@ -196,7 +215,7 @@ export function DocumentsCard({
       setError("File exceeds the 25 MB upload limit.");
       return;
     }
-    if (!ACCEPTED_MIME_TYPES.includes(file.type)) {
+    if (!ACCEPTED_MIME_TYPES.includes(mimeType(file))) {
       setError("Only images, PDFs, and text files can be uploaded.");
       return;
     }
@@ -333,7 +352,7 @@ export function DocumentsCard({
               id={`file-${ownerId}`}
               ref={fileInputRef}
               type="file"
-              accept={ACCEPTED_MIME_TYPES.join(",")}
+              accept={[...ACCEPTED_MIME_TYPES, ".heic"].join(",")}
               disabled={upload.isPending}
               onChange={(e) => handleFile(e.target.files?.[0])}
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-2 file:py-1 file:text-sm file:text-slate-700 disabled:opacity-60"

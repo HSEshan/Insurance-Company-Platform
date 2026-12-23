@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { FilePlus2 } from "lucide-react";
 import { api } from "../../lib/api";
-import { Badge, Button, Card, Select } from "../../components/ui";
+import { useListParams } from "../../lib/useListParams";
+import { Badge, buttonClass, Card, Select } from "../../components/ui";
 import { useAuthStore } from "../../stores/authStore";
 import type {
   Envelope,
@@ -16,14 +17,24 @@ import { formatMoney } from "../../types";
 
 const PER_PAGE = 10;
 
+const STATUSES: QuoteStatus[] = [
+  "draft",
+  "pending_review",
+  "approved",
+  "rejected",
+  "bound",
+  "expired",
+];
+const TYPES: PolicyType[] = ["auto", "home", "life"];
+
 export function QuotesPage() {
   const role = useAuthStore((s) => s.user?.role);
   const canCreate = role === "customer" || role === "agent" || role === "super_admin";
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<QuoteStatus | "">("");
-  const [policyType, setPolicyType] = useState<PolicyType | "">("");
+  const { page, setPage, filter, setFilter } = useListParams();
+  const status = filter("status", STATUSES);
+  const policyType = filter("policyType", TYPES);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, isPlaceholderData } = useQuery({
     queryKey: ["quotes", { page, status, policyType }],
     placeholderData: keepPreviousData,
     queryFn: async () => {
@@ -41,17 +52,20 @@ export function QuotesPage() {
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+  const pastEnd = Boolean(data?.meta) && !isPlaceholderData && page > totalPages;
+  // Rows can leave a filter (or a link can be old), taking the last page along.
+  useEffect(() => {
+    if (pastEnd) setPage(totalPages);
+  });
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-slate-800">Quotes</h2>
         {canCreate && (
-          <Link to="/quotes/new">
-            <Button>
-              <FilePlus2 className="h-4 w-4" />
-              New quote
-            </Button>
+          <Link to="/quotes/new" className={buttonClass()}>
+            <FilePlus2 className="h-4 w-4" />
+            New quote
           </Link>
         )}
       </div>
@@ -60,23 +74,11 @@ export function QuotesPage() {
         <Select
           aria-label="Filter by status"
           value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as QuoteStatus | "");
-            setPage(1);
-          }}
+          onChange={(e) => setFilter("status", e.target.value)}
           className="w-48"
         >
           <option value="">All statuses</option>
-          {(
-            [
-              "draft",
-              "pending_review",
-              "approved",
-              "rejected",
-              "bound",
-              "expired",
-            ] as QuoteStatus[]
-          ).map((s) => (
+          {STATUSES.map((s) => (
             <option key={s} value={s}>
               {s.replace(/_/g, " ")}
             </option>
@@ -85,10 +87,7 @@ export function QuotesPage() {
         <Select
           aria-label="Filter by type"
           value={policyType}
-          onChange={(e) => {
-            setPolicyType(e.target.value as PolicyType | "");
-            setPage(1);
-          }}
+          onChange={(e) => setFilter("policyType", e.target.value)}
           className="w-40"
         >
           <option value="">All types</option>
@@ -98,7 +97,7 @@ export function QuotesPage() {
         </Select>
       </div>
 
-      <Card className="p-0">
+      <Card className="overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
@@ -113,21 +112,21 @@ export function QuotesPage() {
           <tbody>
             {isLoading && (
               <tr>
-                <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
                   Loading quotes…
                 </td>
               </tr>
             )}
             {isError && (
               <tr>
-                <td colSpan={6} className="px-6 py-8 text-center text-red-500">
+                <td colSpan={6} className="px-6 py-8 text-center text-red-600">
                   Failed to load quotes.
                 </td>
               </tr>
             )}
             {data && data.items.length === 0 && !isLoading && (
               <tr>
-                <td colSpan={6} className="px-6 py-8 text-center text-slate-400">
+                <td colSpan={6} className="px-6 py-8 text-center text-slate-500">
                   No quotes found.
                 </td>
               </tr>
@@ -144,12 +143,13 @@ export function QuotesPage() {
                 <td className="px-6 py-3">
                   <Badge value={q.risk_tier} />
                 </td>
-                <td className="px-6 py-3 text-slate-600">
+                <td className="whitespace-nowrap px-6 py-3 text-slate-600">
                   {q.effective_date ?? "—"}
                 </td>
                 <td className="px-6 py-3 text-right">
                   <Link
                     to={`/quotes/${q.id}`}
+                    aria-label={`View ${q.policy_type} quote ${q.id.slice(0, 8)}`}
                     className="text-indigo-600 hover:underline"
                   >
                     View
@@ -165,7 +165,7 @@ export function QuotesPage() {
         <span>{total} total quotes</span>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            onClick={() => setPage(page - 1)}
             disabled={page <= 1}
             className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-50"
           >
@@ -175,7 +175,7 @@ export function QuotesPage() {
             Page {page} of {totalPages}
           </span>
           <button
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            onClick={() => setPage(page + 1)}
             disabled={page >= totalPages}
             className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-50"
           >

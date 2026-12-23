@@ -9,6 +9,7 @@ import { ClaimDetailPage } from "./claims/ClaimDetailPage";
 import { ClaimSubmitPage } from "./claims/ClaimSubmitPage";
 import { PolicyDetailPage } from "./policies/PolicyDetailPage";
 import { QuoteDetailPage } from "./quotes/QuoteDetailPage";
+import { QuoteWizardPage } from "./quotes/QuoteWizardPage";
 import { ReportsPage } from "./reports/ReportsPage";
 
 const claim = {
@@ -60,6 +61,7 @@ it("scrolls to the reason when an action at the bottom of a claim is refused", a
 
 it.each<[string, ReactElement, string, string]>([
   ["claim form", <ClaimSubmitPage />, "policies", "Could not load your policies"],
+  ["quote wizard", <QuoteWizardPage />, "customers", "Could not load customers"],
   ["loss ratio", <ReportsPage />, "reports/loss-ratio", "Could not load the loss ratio"],
 ])("says so when the %s cannot load its data", async (_, element, path, message) => {
   server.use(http.get(`${API}/${path}`, () => failure("Down", 503)));

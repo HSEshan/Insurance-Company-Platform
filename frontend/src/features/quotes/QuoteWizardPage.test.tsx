@@ -217,3 +217,37 @@ it("selects a customer beyond the first hundred", async () => {
   await user.selectOptions(field("Customer"), "101");
   expect(field("Customer")).toHaveValue("101");
 });
+
+it("keeps what is typed in a number field and says what is wrong beside it", async () => {
+  const { user, next } = wizard();
+  await next();
+  await user.clear(field("Driver age"));
+  expect(field("Driver age")).toHaveValue("");
+  await user.type(field("Driver age"), "4x");
+  expect(field("Driver age")).toHaveValue("4x");
+  change("Collision deductible", "1,500");
+  await next();
+  expect(screen.getByText(/Step 2 of 4/)).toBeVisible();
+  expect(field("Driver age")).toHaveFocus();
+  expect(field("Driver age")).toHaveAccessibleDescription("Enter a whole number from 16 to 110.");
+  expect(field("Collision deductible")).toHaveAccessibleDescription(/Enter an amount in digits/);
+  change("Driver age", "45");
+  change("Collision deductible", "1500");
+  await next();
+  change("VIN", "SHORT");
+  await next();
+  expect(field("VIN")).toHaveAccessibleDescription("Use 11 to 17 characters.");
+});
+
+it("does not create the quote when Enter is pressed again and again", async () => {
+  let created = 0;
+  server.use(http.post(API + "/quotes", () => {
+    created++;
+    return ok({ id: "new-id" });
+  }));
+  const { user } = wizard();
+  button("Next").focus();
+  await user.keyboard("{Enter}{Enter}{Enter}{Enter}");
+  expect(screen.getByText(/Step 2 of 4/)).toHaveFocus();
+  expect(created).toBe(0);
+});

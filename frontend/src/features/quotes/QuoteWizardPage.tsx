@@ -1,5 +1,5 @@
 import { useIdempotentPost } from "../../lib/useIdempotentPost";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getErrorMessage, listAll } from "../../lib/api";
@@ -23,16 +23,16 @@ type Step = 1 | 2 | 3 | 4;
 
 const defaultAuto = {
   state: "OH",
-  driver_age: 35,
+  driver_age: "35",
   vehicle_type: "sedan",
-  vehicle_year: 2020,
+  vehicle_year: "2020",
   coverage_type: "full_coverage",
-  annual_mileage: 12000,
+  annual_mileage: "12000",
   collision_deductible: "500",
-  dui_count: 0,
-  speeding_violations: 0,
-  at_fault_claims_3yr: 0,
-  credit_score: 720,
+  dui_count: "0",
+  speeding_violations: "0",
+  at_fault_claims_3yr: "0",
+  credit_score: "720",
   has_existing_home_policy: false,
   anti_theft_device: false,
 };
@@ -44,7 +44,7 @@ const defaultAutoDetails = {
   year: 2020,
   vehicle_type: "sedan",
   primary_use: "commute",
-  annual_mileage: 12000,
+  annual_mileage: "12000",
   garaging_zip: "44101",
   coverage_type: "full_coverage",
   liability_limit: "100000",
@@ -58,15 +58,15 @@ const defaultAutoDetails = {
 const defaultHome = {
   state: "OH",
   dwelling_coverage: "350000",
-  year_built: 2005,
-  roof_year: 2018,
+  year_built: "2005",
+  roof_year: "2018",
   construction_type: "frame",
   deductible: "1000",
-  claims_3yr: 0,
+  claims_3yr: "0",
   in_flood_zone: false,
   has_flood_rider: false,
   has_security_system: true,
-  credit_score: 720,
+  credit_score: "720",
 };
 
 const defaultHomeDetails = {
@@ -75,11 +75,11 @@ const defaultHomeDetails = {
   city: "Cleveland",
   state: "OH",
   zip: "44101",
-  year_built: 2005,
+  year_built: "2005",
   square_footage: 1800,
   construction_type: "frame",
   roof_type: "shingle",
-  roof_year: 2018,
+  roof_year: "2018",
   home_value: "350000",
   dwelling_coverage: "350000",
   personal_property_coverage: "175000",
@@ -91,10 +91,10 @@ const defaultHomeDetails = {
 };
 
 const defaultLife = {
-  age: 40,
+  age: "40",
   coverage_amount: "250000",
   life_type: "term",
-  term_years: 20,
+  term_years: "20",
   is_female: false,
   tobacco_user: false,
   health_class: "standard",
@@ -117,6 +117,135 @@ const defaultLifeDetails = {
   ],
 };
 
+const RATING_FIELDS = {
+  auto: [
+    ["state", "State"],
+    ["driver_age", "Driver age"],
+    ["vehicle_year", "Vehicle year"],
+    ["annual_mileage", "Annual mileage"],
+    ["collision_deductible", "Collision deductible"],
+    ["credit_score", "Credit score"],
+    ["dui_count", "DUI count"],
+    ["speeding_violations", "Speeding violations"],
+    ["at_fault_claims_3yr", "At-fault claims (3yr)"],
+  ],
+  home: [
+    ["state", "State"],
+    ["dwelling_coverage", "Dwelling coverage"],
+    ["year_built", "Year built"],
+    ["roof_year", "Roof year"],
+    ["deductible", "Deductible"],
+    ["claims_3yr", "Claims (3yr)"],
+    ["credit_score", "Credit score"],
+  ],
+  life: [
+    ["age", "Age"],
+    ["coverage_amount", "Coverage amount"],
+    ["term_years", "Term years"],
+  ],
+} as const;
+
+const DETAIL_FIELDS = {
+  auto: [
+    ["vin", "VIN"],
+    ["make", "Make"],
+    ["model", "Model"],
+    ["year", "Year"],
+    ["garaging_zip", "Garaging ZIP"],
+    ["annual_mileage", "Annual mileage"],
+  ],
+  home: [
+    ["property_address_line1", "Address"],
+    ["city", "City"],
+    ["state", "State"],
+    ["zip", "ZIP"],
+    ["dwelling_coverage", "Dwelling coverage"],
+    ["deductible", "Deductible"],
+  ],
+  life: [
+    ["coverage_amount", "Coverage amount"],
+    ["beneficiary", "Primary beneficiary"],
+  ],
+} as const;
+
+// The API's own limits (rating/inputs.py), so a slip is caught beside its field.
+const WHOLE_NUMBERS: Record<string, [min: number, max?: number]> = {
+  driver_age: [16, 110],
+  vehicle_year: [1950, 2100],
+  year: [1950, 2100],
+  annual_mileage: [0, 200000],
+  dui_count: [0],
+  speeding_violations: [0],
+  at_fault_claims_3yr: [0],
+  credit_score: [300, 850],
+  year_built: [1800, 2100],
+  roof_year: [1800, 2100],
+  claims_3yr: [0],
+  age: [18, 85],
+  term_years: [5, 40],
+  policy_term_years: [5, 40],
+};
+
+const AMOUNTS: Record<string, "zero allowed" | "above zero"> = {
+  collision_deductible: "zero allowed",
+  deductible: "zero allowed",
+  dwelling_coverage: "above zero",
+  coverage_amount: "above zero",
+};
+
+const LENGTHS: Record<string, [min: number, max: number]> = {
+  vin: [11, 17],
+  make: [0, 80],
+  model: [0, 80],
+  garaging_zip: [0, 10],
+  property_address_line1: [1, 255],
+  city: [1, 100],
+  zip: [5, 10],
+  beneficiary: [1, 200],
+};
+
+/** What is wrong with a typed value, or null. */
+function problemWith(key: string, raw: string): string | null {
+  const value = raw.trim();
+  if (key in WHOLE_NUMBERS) {
+    const [min, max] = WHOLE_NUMBERS[key];
+    const n = Number(value);
+    if (/^\d+$/.test(value) && n >= min && (max === undefined || n <= max)) return null;
+    return max === undefined
+      ? "Enter a whole number, 0 or more."
+      : `Enter a whole number from ${min} to ${max}.`;
+  }
+  if (key in AMOUNTS) {
+    if (!/^\d+(\.\d{1,2})?$/.test(value)) {
+      return "Enter an amount in digits, like 2500 or 2500.50.";
+    }
+    return AMOUNTS[key] === "above zero" && Number(value) === 0
+      ? "Enter an amount above 0."
+      : null;
+  }
+  if (key === "state") {
+    return /^[A-Za-z]{2}$/.test(value) ? null : "Use the two-letter state code.";
+  }
+  if (key in LENGTHS) {
+    const [min, max] = LENGTHS[key];
+    if (min > 0 && !value) return "This is required.";
+    if (value.length < min || value.length > max) {
+      return min > 1 ? `Use ${min} to ${max} characters.` : `Use at most ${max} characters.`;
+    }
+  }
+  return null;
+}
+
+/** Fields hold what was typed; the API takes whole numbers as numbers. */
+function forApi(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      key in WHOLE_NUMBERS ? Number(value) : typeof value === "string" ? value.trim() : value,
+    ]),
+  );
+}
+
 export function QuoteWizardPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -125,7 +254,9 @@ export function QuoteWizardPage() {
   const isStaff = role === "agent" || role === "manager" || role === "super_admin";
 
   const [step, setStep] = useState<Step>(1);
+  const stepRef = useRef<HTMLParagraphElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
   const [policyType, setPolicyType] = useState<PolicyType>("auto");
@@ -172,7 +303,11 @@ export function QuoteWizardPage() {
     health_class: lifeRating.health_class,
   };
 
-  const { data: customers } = useQuery({
+  const {
+    data: customers,
+    isLoading: customersLoading,
+    isError: customersFailed,
+  } = useQuery({
     queryKey: ["customers", { forWizard: true }],
     enabled: isStaff,
     placeholderData: keepPreviousData,
@@ -201,7 +336,42 @@ export function QuoteWizardPage() {
       setError(problem);
       if (problem) return;
     }
-    setStep((s) => (s + 1) as Step);
+    if (step === 2 || step === 3) {
+      const problems = problemsOn(step);
+      setFieldErrors(problems);
+      const first = Object.keys(problems)[0];
+      if (first) {
+        document.getElementById(first)?.focus();
+        return;
+      }
+    }
+    goTo((step + 1) as Step);
+  }
+
+  function goTo(next: Step) {
+    setFieldErrors({});
+    setStep(next);
+    // Next and Create share a place on screen. Left on the button, a repeated
+    // Enter would run through the review and create the quote.
+    stepRef.current?.focus();
+  }
+
+  /** Problems with the visible fields, keyed by input id. */
+  function problemsOn(current: 2 | 3): Record<string, string> {
+    const rating = { auto: autoRating, home: homeRating, life: lifeRating }[policyType];
+    const details = {
+      auto: autoPolicy,
+      home: homePolicy,
+      life: { ...lifePolicy, beneficiary: lifeDetails.beneficiaries[0]?.full_name },
+    }[policyType];
+    const fields = current === 2 ? RATING_FIELDS[policyType] : DETAIL_FIELDS[policyType];
+    const values: Record<string, unknown> = current === 2 ? rating : details;
+    const found: Record<string, string> = {};
+    for (const [key] of fields) {
+      const problem = problemWith(key, String(values[key] ?? ""));
+      if (problem) found[current === 2 ? key : `d_${key}`] = problem;
+    }
+    return found;
   }
 
   async function handleSubmit() {
@@ -219,20 +389,17 @@ export function QuoteWizardPage() {
         customer_id: isStaff ? customerId : null,
       };
       if (policyType === "auto") {
-        body.auto_rating = {
-          ...autoRating,
-          collision_deductible: autoRating.collision_deductible,
-        };
-        body.auto_details = autoPolicy;
+        body.auto_rating = forApi(autoRating);
+        body.auto_details = forApi(autoPolicy);
       } else if (policyType === "home") {
-        body.home_rating = { ...homeRating };
+        body.home_rating = forApi(homeRating);
         body.home_details = {
-          ...homePolicy,
+          ...forApi(homePolicy),
           property_address_line2: homeDetails.property_address_line2 || null,
         };
       } else {
-        body.life_rating = { ...lifeRating };
-        body.life_details = lifePolicy;
+        body.life_rating = forApi(lifeRating);
+        body.life_details = forApi(lifePolicy);
       }
 
       const res = await post<Envelope<Quote>>("/quotes", body);
@@ -258,12 +425,19 @@ export function QuoteWizardPage() {
           / New
         </p>
         <h2 className="mt-1 text-2xl font-bold text-slate-800">New quote</h2>
-        <p className="mt-1 text-sm text-slate-500">
+        <p
+          ref={stepRef}
+          tabIndex={-1}
+          className="mt-1 text-sm text-slate-500 focus:outline-none"
+        >
           Step {step} of 4 — {stepLabel}
         </p>
       </div>
 
-      {error && <Alert message={error} />}
+      {error && <Alert reveal message={error} />}
+      {customersFailed && (
+        <Alert message="Could not load customers. Reload the page to try again." />
+      )}
 
       <Card className="space-y-4">
         {step === 1 && (
@@ -286,7 +460,9 @@ export function QuoteWizardPage() {
                   value={customerId}
                   onChange={(e) => setCustomerId(e.target.value)}
                 >
-                  <option value="">Select customer…</option>
+                  <option value="">
+                    {customersLoading ? "Loading customers…" : "Select customer…"}
+                  </option>
                   {customers?.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.first_name} {c.last_name} ({c.email})
@@ -299,6 +475,7 @@ export function QuoteWizardPage() {
               <Input
                 id="effective_date"
                 type="date"
+                max="9999-12-31"
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
               />
@@ -315,30 +492,15 @@ export function QuoteWizardPage() {
 
         {step === 2 && policyType === "auto" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ["state", "State"],
-                ["driver_age", "Driver age"],
-                ["vehicle_year", "Vehicle year"],
-                ["annual_mileage", "Annual mileage"],
-                ["collision_deductible", "Collision deductible"],
-                ["credit_score", "Credit score"],
-                ["dui_count", "DUI count"],
-                ["speeding_violations", "Speeding violations"],
-                ["at_fault_claims_3yr", "At-fault claims (3yr)"],
-              ] as const
-            ).map(([key, label]) => (
-              <Field key={key} label={label} htmlFor={key}>
+            {RATING_FIELDS.auto.map(([key, label]) => (
+              <Field key={key} label={label} htmlFor={key} error={fieldErrors[key]}>
                 <Input
                   id={key}
                   value={String(autoRating[key])}
                   onChange={(e) =>
                     setAutoRating((s) => ({
                       ...s,
-                      [key]:
-                        key === "state" || key === "collision_deductible"
-                          ? e.target.value
-                          : Number(e.target.value),
+                      [key]: e.target.value,
                     }))
                   }
                 />
@@ -377,30 +539,15 @@ export function QuoteWizardPage() {
 
         {step === 2 && policyType === "home" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ["state", "State"],
-                ["dwelling_coverage", "Dwelling coverage"],
-                ["year_built", "Year built"],
-                ["roof_year", "Roof year"],
-                ["deductible", "Deductible"],
-                ["claims_3yr", "Claims (3yr)"],
-                ["credit_score", "Credit score"],
-              ] as const
-            ).map(([key, label]) => (
-              <Field key={key} label={label} htmlFor={key}>
+            {RATING_FIELDS.home.map(([key, label]) => (
+              <Field key={key} label={label} htmlFor={key} error={fieldErrors[key]}>
                 <Input
                   id={key}
                   value={String(homeRating[key])}
                   onChange={(e) =>
                     setHomeRating((s) => ({
                       ...s,
-                      [key]:
-                        key === "state" ||
-                        key === "dwelling_coverage" ||
-                        key === "deductible"
-                          ? e.target.value
-                          : Number(e.target.value),
+                      [key]: e.target.value,
                     }))
                   }
                 />
@@ -434,24 +581,15 @@ export function QuoteWizardPage() {
 
         {step === 2 && policyType === "life" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ["age", "Age"],
-                ["coverage_amount", "Coverage amount"],
-                ["term_years", "Term years"],
-              ] as const
-            ).map(([key, label]) => (
-              <Field key={key} label={label} htmlFor={key}>
+            {RATING_FIELDS.life.map(([key, label]) => (
+              <Field key={key} label={label} htmlFor={key} error={fieldErrors[key]}>
                 <Input
                   id={key}
                   value={String(lifeRating[key] ?? "")}
                   onChange={(e) =>
                     setLifeRating((s) => ({
                       ...s,
-                      [key]:
-                        key === "coverage_amount"
-                          ? e.target.value
-                          : Number(e.target.value),
+                      [key]: e.target.value,
                     }))
                   }
                 />
@@ -500,26 +638,17 @@ export function QuoteWizardPage() {
 
         {step === 3 && policyType === "auto" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ["vin", "VIN"],
-                ["make", "Make"],
-                ["model", "Model"],
-                ["year", "Year"],
-                ["garaging_zip", "Garaging ZIP"],
-                ["annual_mileage", "Annual mileage"],
-              ] as const
-            ).map(([key, label]) => (
-              <Field key={key} label={label} htmlFor={`d_${key}`}>
+            {DETAIL_FIELDS.auto.map(([key, label]) => (
+              <Field key={key} label={label} htmlFor={`d_${key}`} error={fieldErrors[`d_${key}`]}>
                 <Input
                   id={`d_${key}`}
                   value={String(autoPolicy[key])}
                   onChange={(e) => {
                     const value = e.target.value;
                     if (key === "year") {
-                      setAutoRating((s) => ({ ...s, vehicle_year: Number(value) }));
+                      setAutoRating((s) => ({ ...s, vehicle_year: value }));
                     } else if (key === "annual_mileage") {
-                      setAutoRating((s) => ({ ...s, annual_mileage: Number(value) }));
+                      setAutoRating((s) => ({ ...s, annual_mileage: value }));
                     } else {
                       setAutoDetails((s) => ({ ...s, [key]: value }));
                     }
@@ -532,19 +661,10 @@ export function QuoteWizardPage() {
 
         {step === 3 && policyType === "home" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ["property_address_line1", "Address"],
-                ["city", "City"],
-                ["state", "State"],
-                ["zip", "ZIP"],
-                ["dwelling_coverage", "Dwelling coverage"],
-                ["deductible", "Deductible"],
-              ] as const
-            ).map(([key, label]) => (
-              <Field key={key} label={label} htmlFor={`hd_${key}`}>
+            {DETAIL_FIELDS.home.map(([key, label]) => (
+              <Field key={key} label={label} htmlFor={`d_${key}`} error={fieldErrors[`d_${key}`]}>
                 <Input
-                  id={`hd_${key}`}
+                  id={`d_${key}`}
                   value={String(homePolicy[key])}
                   onChange={(e) => {
                     const value = e.target.value;
@@ -562,9 +682,12 @@ export function QuoteWizardPage() {
 
         {step === 3 && policyType === "life" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Coverage amount" htmlFor="ld_coverage">
+            <Field label="Coverage amount"
+              htmlFor="d_coverage_amount"
+              error={fieldErrors.d_coverage_amount}
+            >
               <Input
-                id="ld_coverage"
+                id="d_coverage_amount"
                 value={lifePolicy.coverage_amount}
                 onChange={(e) =>
                   setLifeRating((s) => ({
@@ -574,9 +697,12 @@ export function QuoteWizardPage() {
                 }
               />
             </Field>
-            <Field label="Primary beneficiary" htmlFor="ld_ben">
+            <Field label="Primary beneficiary"
+              htmlFor="d_beneficiary"
+              error={fieldErrors.d_beneficiary}
+            >
               <Input
-                id="ld_ben"
+                id="d_beneficiary"
                 value={lifeDetails.beneficiaries[0]?.full_name ?? ""}
                 onChange={(e) =>
                   setLifeDetails((s) => ({
@@ -624,7 +750,7 @@ export function QuoteWizardPage() {
           <Button
             variant="secondary"
             disabled={step === 1 || submitting}
-            onClick={() => setStep((s) => (s > 1 ? ((s - 1) as Step) : s))}
+            onClick={() => goTo((step - 1) as Step)}
           >
             Back
           </Button>

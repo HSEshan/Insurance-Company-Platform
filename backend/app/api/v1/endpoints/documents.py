@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import MAX_PAGE, get_current_user
 from app.api.openapi_docs import error_responses
 from app.core.database import get_db
 from app.models.enums import DocumentOwnerType, DocumentType
 from app.models.user import User
-from app.schemas.common import Envelope, ok
+from app.schemas.common import Envelope, Meta, ok
 from app.schemas.document import (
     DocumentCreate,
     DocumentDownload,
@@ -46,7 +47,7 @@ async def presign_upload(
     response_model=Envelope[DocumentRead],
     status_code=status.HTTP_201_CREATED,
     summary="Record an uploaded document",
-    responses=error_responses(401, 403, 404, 409, 413, 415, 422),
+    responses=error_responses(401, 403, 404, 409, 413, 415, 422, 503),
 )
 async def create_document(
     payload: DocumentCreate,
@@ -71,15 +72,27 @@ async def list_documents(
     document_type: DocumentType | None = Query(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    page: Annotated[
+        int | None, Query(ge=1, le=MAX_PAGE, json_schema_extra={"maximum": MAX_PAGE})
+    ] = None,
+    per_page: Annotated[int | None, Query(ge=1, le=200)] = None,
 ) -> dict:
+    # Existing owner views request the full list.
+    limit = (per_page or 50) if page is not None or per_page is not None else None
     documents = await document_service.list_documents(
         db,
         current_user,
         owner_type=owner_type,
         owner_id=owner_id,
         document_type=document_type,
+        offset=((page or 1) - 1) * (limit or 0),
+        limit=limit,
     )
-    return ok([DocumentRead.model_validate(d) for d in documents])
+    meta = None
+    if limit is not None:
+        total = await document_service.count_documents(db, owner_type, owner_id, document_type)
+        meta = Meta(page=page or 1, per_page=limit, total=total)
+    return ok([DocumentRead.model_validate(d) for d in documents], meta)
 
 
 @router.get(

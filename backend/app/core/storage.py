@@ -22,7 +22,9 @@ from urllib.parse import quote
 
 from anyio import to_thread
 from minio import Minio
+from minio.datatypes import Object
 from minio.deleteobjects import DeleteObject
+from minio.error import S3Error
 
 from app.core.config import settings
 
@@ -136,7 +138,7 @@ def content_disposition(file_name: str) -> str:
         or "download"
     )
     # Escape ``%`` too: some browsers percent-decode the plain ``filename``.
-    ascii_fallback = ascii_fallback.replace("%", "_")
+    ascii_fallback = _clean_file_name(ascii_fallback).replace("%", "_")
     encoded = quote(cleaned, safe="")
     return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
@@ -219,33 +221,23 @@ async def remove_objects(bucket: str, keys: list[str]) -> list[str]:
     return await to_thread.run_sync(_remove)
 
 
+async def object_stat(bucket: str, key: str) -> Object | None:
+    """Only a missing key means the upload is absent."""
+    try:
+        return await to_thread.run_sync(get_client().stat_object, bucket, key)
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchObject"}:
+            return None
+        raise
+
+
 async def object_exists(bucket: str, key: str) -> bool:
-    """Confirm an upload actually landed before recording its metadata."""
-
-    def _stat() -> bool:
-        from minio.error import S3Error
-
-        try:
-            get_client().stat_object(bucket, key)
-        except S3Error:
-            return False
-        return True
-
-    return await to_thread.run_sync(_stat)
+    return await object_stat(bucket, key) is not None
 
 
 async def object_size(bucket: str, key: str) -> int | None:
-    """Server-side size of an uploaded object, or ``None`` if it is missing."""
-
-    def _stat() -> int | None:
-        from minio.error import S3Error
-
-        try:
-            return get_client().stat_object(bucket, key).size
-        except S3Error:
-            return None
-
-    return await to_thread.run_sync(_stat)
+    obj = await object_stat(bucket, key)
+    return obj.size if obj is not None else None
 
 
 async def check_connection() -> bool:

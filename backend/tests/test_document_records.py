@@ -9,6 +9,7 @@ upload policy. Deletion of verified evidence is manager-only and audited.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -30,9 +31,12 @@ class FakeStore:
         self.stat_calls: list[tuple[str, str]] = []
         self.removed: list[tuple[str, str]] = []
 
-    async def object_size(self, bucket: str, key: str) -> int | None:
+    async def object_stat(self, bucket: str, key: str) -> SimpleNamespace | None:
         self.stat_calls.append((bucket, key))
-        return self.sizes.get((bucket, key))
+        size = self.sizes.get((bucket, key))
+        if size is None:
+            return None
+        return SimpleNamespace(size=size, content_type="image/jpeg")
 
     async def remove_object(self, bucket: str, key: str) -> None:
         self.removed.append((bucket, key))
@@ -50,7 +54,7 @@ class DeletingSession(FakeSession):
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     fake = FakeStore()
-    monkeypatch.setattr(storage, "object_size", fake.object_size)
+    monkeypatch.setattr(storage, "object_stat", fake.object_stat)
     monkeypatch.setattr(storage, "remove_object", fake.remove_object)
     return fake
 

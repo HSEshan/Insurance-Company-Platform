@@ -218,6 +218,8 @@ class MemoryDB:
                 return _Result([getattr(row, column.key) for row in hit])
             return _Result(hit)
         if isinstance(stmt, Select):
+            if not stmt.get_final_froms() and "pg_advisory_xact_lock" in str(stmt):
+                return _Result([])
             return _Result(self._select(stmt))
         raise NotImplementedError(f"execute() on {type(stmt).__name__}")
 

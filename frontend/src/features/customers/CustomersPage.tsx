@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
+import { useFilterReady } from "../../lib/useFilterReady";
 import { api } from "../../lib/api";
 import { Badge, Card, Input } from "../../components/ui";
 import type { CustomerListItem, Envelope, Meta } from "../../types";
@@ -16,8 +17,10 @@ export function CustomersPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
 
-  const { data, isLoading, isError } = useQuery({
+  const ready = useFilterReady(search);
+  const { data, isPending, isError } = useQuery({
     queryKey: ["customers", { search, page }],
+    enabled: ready,
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<CustomerListResponse> => {
       const res = await api.get<Envelope<CustomerListItem[]>>("/customers", {
@@ -26,6 +29,24 @@ export function CustomersPage() {
       return { items: res.data.data ?? [], meta: res.data.meta ?? null };
     },
   });
+
+  const rows = useMemo(() =>
+    data?.items.map((c) => (
+      <tr key={c.id} className="border-b border-slate-100 last:border-0">
+        <td className="px-6 py-3 font-medium text-slate-800">
+          {c.first_name} {c.last_name}
+        </td>
+        <td className="px-6 py-3 text-slate-600">{c.email}</td>
+        <td className="px-6 py-3 text-slate-600">
+          {[c.city, c.state].filter(Boolean).join(", ") || "—"}
+        </td>
+        <td className="px-6 py-3">
+          <Badge value={c.risk_tier} />
+        </td>
+      </tr>
+    )),
+    [data],
+  );
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
@@ -60,7 +81,7 @@ export function CustomersPage() {
             </tr>
           </thead>
           <tbody>
-            {isLoading && (
+            {isPending && (
               <tr>
                 <td colSpan={4} className="px-6 py-8 text-center text-slate-500">
                   Loading customers…
@@ -74,27 +95,14 @@ export function CustomersPage() {
                 </td>
               </tr>
             )}
-            {data && data.items.length === 0 && !isLoading && (
+            {data && data.items.length === 0 && !isPending && (
               <tr>
                 <td colSpan={4} className="px-6 py-8 text-center text-slate-500">
                   No customers found.
                 </td>
               </tr>
             )}
-            {data?.items.map((c) => (
-              <tr key={c.id} className="border-b border-slate-100 last:border-0">
-                <td className="px-6 py-3 font-medium text-slate-800">
-                  {c.first_name} {c.last_name}
-                </td>
-                <td className="px-6 py-3 text-slate-600">{c.email}</td>
-                <td className="px-6 py-3 text-slate-600">
-                  {[c.city, c.state].filter(Boolean).join(", ") || "—"}
-                </td>
-                <td className="px-6 py-3">
-                  <Badge value={c.risk_tier} />
-                </td>
-              </tr>
-            ))}
+            {rows}
           </tbody>
         </table>
       </Card>

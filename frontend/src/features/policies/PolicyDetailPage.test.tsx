@@ -152,3 +152,29 @@ it("reuses a partial payment key after switching between cached policies", async
   expect(keys[0]).toBeTruthy();
   expect(keys).toEqual([keys[0], keys[0]]);
 });
+
+it("starts both detail requests while the reinstated policy is still loading", async () => {
+  const user = await openPolicy("manager", "lapsed");
+  const started: string[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  server.use(
+    http.post(endpoint + "/reinstate", () => ok({})),
+    http.get(endpoint, async () => {
+      started.push("policy");
+      await pending;
+      return ok({ ...policy, status: "active" });
+    }),
+    http.get(endpoint + "/endorsements", () => {
+      started.push("endorsements");
+      return ok([]);
+    }),
+  );
+  try {
+    await user.click(button("Reinstate to active"));
+    await vi.waitFor(() => expect(started.sort()).toEqual(["endorsements", "policy"]));
+  } finally {
+    release();
+  }
+  await screen.findByRole("button", { name: "Request endorsement" });
+});

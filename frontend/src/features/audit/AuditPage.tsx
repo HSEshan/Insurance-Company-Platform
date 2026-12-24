@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
+import { useFilterReady } from "../../lib/useFilterReady";
 import { api, getErrorMessage } from "../../lib/api";
 import { saveBlob } from "../../lib/download";
 import { Alert, Button, Card, Input, Select } from "../../components/ui";
@@ -37,8 +38,10 @@ export function AuditPage() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  const { data, isLoading, isError } = useQuery({
+  const ready = useFilterReady(action);
+  const { data, isPending, isError } = useQuery({
     queryKey: ["audit", { page, entityType, action, dateFrom, dateTo }],
+    enabled: ready,
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const res = await api.get<Envelope<AuditLog[]>>("/audit", {
@@ -57,6 +60,40 @@ export function AuditPage() {
       };
     },
   });
+
+  const rows = useMemo(() =>
+    data?.items.map((row) => (
+      <tr key={row.id} className="hover:bg-slate-50">
+        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+          {new Date(row.created_at).toLocaleString()}
+        </td>
+        <td className="px-4 py-3">
+          <div className="font-medium text-slate-800">
+            {row.actor_name || row.actor_email || "—"}
+          </div>
+          <div className="text-xs capitalize text-slate-500">
+            {row.actor_role?.replace(/_/g, " ") || "anonymous"}
+          </div>
+        </td>
+        <td className="px-4 py-3 font-mono text-xs text-indigo-700">
+          {row.action}
+        </td>
+        <td className="px-4 py-3">
+          <div className="text-slate-800">{row.entity_type}</div>
+          <div className="font-mono text-xs text-slate-500">
+            {row.entity_id.slice(0, 8)}…
+          </div>
+        </td>
+        <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-600">
+          {summarizeChange(row)}
+        </td>
+        <td className="whitespace-nowrap px-4 py-3 text-slate-500">
+          {row.ip_address || "—"}
+        </td>
+      </tr>
+    )),
+    [data],
+  );
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
@@ -165,7 +202,7 @@ export function AuditPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {isLoading && (
+            {isPending && (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                   Loading…
@@ -179,43 +216,14 @@ export function AuditPage() {
                 </td>
               </tr>
             )}
-            {!isLoading && !isError && (data?.items.length ?? 0) === 0 && (
+            {!isPending && !isError && (data?.items.length ?? 0) === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                   No audit entries match these filters.
                 </td>
               </tr>
             )}
-            {data?.items.map((row) => (
-              <tr key={row.id} className="hover:bg-slate-50">
-                <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                  {new Date(row.created_at).toLocaleString()}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="font-medium text-slate-800">
-                    {row.actor_name || row.actor_email || "—"}
-                  </div>
-                  <div className="text-xs capitalize text-slate-500">
-                    {row.actor_role?.replace(/_/g, " ") || "anonymous"}
-                  </div>
-                </td>
-                <td className="px-4 py-3 font-mono text-xs text-indigo-700">
-                  {row.action}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="text-slate-800">{row.entity_type}</div>
-                  <div className="font-mono text-xs text-slate-500">
-                    {row.entity_id.slice(0, 8)}…
-                  </div>
-                </td>
-                <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-600">
-                  {summarizeChange(row)}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3 text-slate-500">
-                  {row.ip_address || "—"}
-                </td>
-              </tr>
-            ))}
+            {rows}
           </tbody>
         </table>
       </Card>

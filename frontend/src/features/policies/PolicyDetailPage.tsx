@@ -90,10 +90,12 @@ function PolicyDetail({ id, postPayment }: {
   });
 
   const invalidate = async () => {
-    await qc.invalidateQueries({ queryKey: ["policy", id] });
-    await qc.invalidateQueries({ queryKey: ["endorsements", id] });
-    await qc.invalidateQueries({ queryKey: ["policies"] });
-    await qc.invalidateQueries({ queryKey: ["reports"] });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["policy", id] }),
+      qc.invalidateQueries({ queryKey: ["endorsements", id] }),
+      qc.invalidateQueries({ queryKey: ["policies"] }),
+      qc.invalidateQueries({ queryKey: ["reports"] }),
+    ]);
   };
 
   const cancelMut = useMutation({

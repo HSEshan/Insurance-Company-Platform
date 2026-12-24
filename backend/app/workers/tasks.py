@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.services import pdf_service, scheduler_service
 from app.workers.celery_app import celery_app
@@ -83,9 +84,12 @@ def cleanup_storage() -> dict[str, int]:
 async def _send_notification_email(notification_id: str) -> bool:
     from app.services import notification_service
 
-    return bool(
-        await _with_session(notification_service.deliver_email, uuid.UUID(notification_id))
+    delivered = await _with_session(
+        notification_service.deliver_email, uuid.UUID(notification_id)
     )
+    if not delivered and settings.EMAIL_NOTIFICATIONS_ENABLED:
+        raise RuntimeError("Notification email delivery failed")
+    return bool(delivered)
 
 
 @celery_app.task(name="app.workers.tasks.send_notification_email")
@@ -99,20 +103,33 @@ async def _generate_policy_declaration(
 ) -> str | None:
     from sqlalchemy import select
 
+    from app.models.document import Document
+    from app.models.enums import DocumentOwnerType, DocumentType
     from app.models.policy import Policy
 
     async with AsyncSessionLocal() as db:
-        policy = await db.scalar(select(Policy).where(Policy.id == uuid.UUID(policy_id)))
+        # Serialize duplicate deliveries of the same bind event.
+        policy = await db.scalar(
+            select(Policy).where(Policy.id == uuid.UUID(policy_id)).with_for_update()
+        )
         if policy is None:
             logger.warning("Declaration task: policy %s not found", policy_id)
             return None
-        document = await pdf_service.try_generate(
-            pdf_service.generate_policy_declaration(
-                db,
-                policy,
-                uuid.UUID(actor_id) if actor_id else None,
-            ),
-            description=f"declaration for {policy.policy_number}",
+        existing = await db.scalar(
+            select(Document.id).where(
+                Document.owner_type == DocumentOwnerType.policy,
+                Document.owner_id == policy.id,
+                Document.document_type == DocumentType.policy_pdf,
+                Document.file_name == f"declaration-{policy.policy_number}.pdf",
+                Document.is_verified.is_(True),
+            )
+        )
+        if existing is not None:
+            return str(existing)
+        document = await pdf_service.generate_policy_declaration(
+            db,
+            policy,
+            uuid.UUID(actor_id) if actor_id else None,
         )
         return str(document.id) if document else None
 
@@ -135,15 +152,12 @@ async def _generate_claim_decision_letter(
         if claim is None:
             logger.warning("Decision letter task: claim %s not found", claim_id)
             return None
-        document = await pdf_service.try_generate(
-            pdf_service.generate_claim_decision_letter(
-                db,
-                claim,
-                decision=decision,
-                event_id=uuid.UUID(event_id) if event_id else None,
-                actor_id=uuid.UUID(actor_id) if actor_id else None,
-            ),
-            description=f"{decision} letter for {claim.claim_number}",
+        document = await pdf_service.generate_claim_decision_letter(
+            db,
+            claim,
+            decision=decision,
+            event_id=uuid.UUID(event_id) if event_id else None,
+            actor_id=uuid.UUID(actor_id) if actor_id else None,
         )
         return str(document.id) if document else None
 

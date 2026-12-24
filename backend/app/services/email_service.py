@@ -31,6 +31,9 @@ async def send_email(*, to: str, subject: str, body: str) -> bool:
         message = EmailMessage()
         message["From"] = sender
         message["To"] = to
+        if len(message["To"].addresses) != 1:
+            logger.error("Failed to send email: expected one recipient")
+            return False
         message["Subject"] = subject
         message.set_content(body)
         await aiosmtplib.send(

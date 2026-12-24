@@ -113,3 +113,15 @@ async def test_invalid_header_fails_before_smtp(
     assert await email_service.send_email(**headers, body="text") is False
     send.assert_not_awaited()
     assert "Failed to send email" in caplog.text
+
+
+async def test_reject_extra_recipient(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(settings, "EMAIL_NOTIFICATIONS_ENABLED", True)
+    send = AsyncMock()
+    monkeypatch.setattr(email_service.aiosmtplib, "send", send)
+    assert not await email_service.send_email(
+        to="a@example.com, b@example.com", subject="Private", body="text"
+    )
+    send.assert_not_awaited()

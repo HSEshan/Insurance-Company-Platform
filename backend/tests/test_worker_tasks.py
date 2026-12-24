@@ -14,7 +14,7 @@ import logging
 import uuid
 from decimal import Decimal
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -61,6 +61,8 @@ class FakeSession:
 
     async def scalar(self, statement: Any) -> Any:
         self.statements.append(statement)
+        if statement.column_descriptions[0]["entity"] is Document:
+            return None
         return self.row
 
 
@@ -142,10 +144,15 @@ def test_send_notification_email_task_parses_the_id(
         calls.append(notification_id)
         return delivered
 
+    monkeypatch.setattr(tasks.settings, "EMAIL_NOTIFICATIONS_ENABLED", True)
     monkeypatch.setattr(notification_service, "deliver_email", _deliver)
     notification_id = uuid.uuid4()
 
-    assert tasks.send_notification_email.run(str(notification_id)) is expected
+    if delivered:
+        assert tasks.send_notification_email.run(str(notification_id)) is expected
+    else:
+        with pytest.raises(RuntimeError, match="delivery failed"):
+            tasks.send_notification_email.run(str(notification_id))
     assert calls == [notification_id]
     assert worker["engine"].disposed == 1
 
@@ -182,6 +189,17 @@ def test_declaration_task_files_the_document(worker, monkeypatch) -> None:
     assert worker["engine"].disposed == 1
 
 
+def test_replayed_bind_keeps_existing_declaration(worker, monkeypatch):
+    policy = Policy(id=uuid.uuid4(), policy_number="AUTO-2026-000123")
+    existing_id = uuid.uuid4()
+    session = FakeSession(policy)
+    session.scalar = AsyncMock(side_effect=[policy, existing_id])
+    monkeypatch.setattr(tasks, "AsyncSessionLocal", lambda: session)
+    calls = _capture_generation(monkeypatch, "generate_policy_declaration")
+    assert tasks.generate_policy_declaration.run(str(policy.id)) == str(existing_id)
+    assert calls == []
+
+
 def test_declaration_task_without_actor_passes_none(worker, monkeypatch) -> None:
     worker["row"] = Policy(id=uuid.uuid4(), policy_number="AUTO-2026-000123")
     calls = _capture_generation(monkeypatch, "generate_policy_declaration")
@@ -204,14 +222,13 @@ def test_declaration_task_for_a_missing_policy_does_nothing(
     assert f"Declaration task: policy {policy_id} not found" in caplog.text
 
 
-def test_declaration_task_swallows_a_generation_failure(worker, monkeypatch, caplog) -> None:
+def test_declaration_task_reports_a_generation_failure(worker, monkeypatch) -> None:
     worker["row"] = Policy(id=uuid.uuid4(), policy_number="AUTO-2026-000123")
     _capture_generation(monkeypatch, "generate_policy_declaration", fail=True)
 
-    with caplog.at_level(logging.ERROR, logger=pdf_service.logger.name):
-        assert tasks.generate_policy_declaration.run(str(worker["row"].id)) is None
+    with pytest.raises(ConnectionError, match="minio down"):
+        tasks.generate_policy_declaration.run(str(worker["row"].id))
 
-    assert "Could not generate declaration for AUTO-2026-000123" in caplog.text
     assert worker["engine"].disposed == 1
 
 
@@ -254,17 +271,16 @@ def test_decision_letter_task_for_a_missing_claim_does_nothing(
     assert f"Decision letter task: claim {claim_id} not found" in caplog.text
 
 
-def test_decision_letter_task_swallows_a_generation_failure(
-    worker, monkeypatch, caplog
+def test_decision_letter_task_reports_a_generation_failure(
+    worker, monkeypatch
 ) -> None:
     worker["row"] = Claim(id=uuid.uuid4(), claim_number="CLM-2026-004521")
     _capture_generation(monkeypatch, "generate_claim_decision_letter", fail=True)
 
-    with caplog.at_level(logging.ERROR, logger=pdf_service.logger.name):
-        result = tasks.generate_claim_decision_letter.run(str(worker["row"].id), "approved")
+    with pytest.raises(ConnectionError, match="minio down"):
+        tasks.generate_claim_decision_letter.run(str(worker["row"].id), "approved")
 
-    assert result is None
-    assert "Could not generate approved letter for CLM-2026-004521" in caplog.text
+    assert worker["engine"].disposed == 1
 
 
 # --------------------------------------------------------------------------- #

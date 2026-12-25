@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import batched
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import DBAPIError, DisconnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +32,7 @@ from app.models.enums import (
     PremiumScheduleStatus,
     UserRole,
 )
+from app.models.idempotency import IdempotencyKey
 from app.models.notification import Notification
 from app.models.policy import Policy
 from app.services import audit_service, billing, document_service, notification_service
@@ -398,6 +399,18 @@ async def _notify_policy_lapsed(db: AsyncSession, policy: Policy) -> list[uuid.U
     if notification:
         emails.append(notification.id)
     return emails
+
+
+async def cleanup_idempotency_keys(db: AsyncSession) -> None:
+    expired = (
+        select(IdempotencyKey.created_id)
+        .where(IdempotencyKey.created_at < datetime.now(UTC) - timedelta(days=7))
+        .order_by(IdempotencyKey.created_at)
+        .limit(10000)
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(delete(IdempotencyKey).where(IdempotencyKey.created_id.in_(expired)))
+    await db.commit()
 
 
 async def cleanup_storage(db: AsyncSession) -> CleanupResult:

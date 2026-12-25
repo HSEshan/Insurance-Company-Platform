@@ -2,100 +2,98 @@
 
 import hashlib
 import json
-import logging
 import uuid
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, Header, Request, Response
-from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.core.database import get_db
 from app.core.exceptions import AppError, ConflictError
-from app.core.redis_client import get_redis
+from app.models.idempotency import IdempotencyKey
 from app.models.user import User
 
-logger = logging.getLogger(__name__)
 
-# Both completion and cleanup must leave a newer owner's reservation alone.
-_FINISH = """
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-if ARGV[2] == '' then return redis.call('DEL', KEYS[1]) end
-return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-"""
-
-
-@dataclass
+@dataclass(frozen=True)
 class Submission:
+    created_id: uuid.UUID
     replay_id: uuid.UUID | None = None
-    created_id: uuid.UUID | None = None
+
+
+async def _insert(db: AsyncSession, row: IdempotencyKey) -> bool:
+    stmt = (
+        insert(IdempotencyKey)
+        .values(
+            user_id=row.user_id,
+            operation=row.operation,
+            key=row.key,
+            body_digest=row.body_digest,
+            created_id=row.created_id,
+        )
+        .on_conflict_do_nothing(index_elements=["user_id", "operation", "key"])
+        .returning(IdempotencyKey.created_id)
+    )
+    previous = await db.scalar(select(func.current_setting("lock_timeout")))
+    await db.scalar(select(func.set_config("lock_timeout", "3s", True)))
+    try:
+        inserted = await db.scalar(stmt)
+    except DBAPIError as exc:
+        # A failed statement aborts the transaction. get_db rolls it back.
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise ConflictError(
+                "Submission in progress.", code="IDEMPOTENCY_IN_PROGRESS"
+            ) from exc
+        raise
+    await db.scalar(select(func.set_config("lock_timeout", previous, True)))
+    return inserted is not None
 
 
 async def reserve(
     request: Request,
     response: Response,
     user: User = Depends(get_current_user),
-    redis: Redis = Depends(get_redis),
+    db: AsyncSession = Depends(get_db),
     idempotency_key: str | None = Header(None, pattern=r"^[A-Za-z0-9_-]{8,128}$"),
-) -> AsyncIterator[Submission | None]:
+) -> Submission | None:
     if idempotency_key is None or not await request.body():
-        yield None
-        return
+        return None
 
-    key = f"idem:{user.id}:{request.method}:{request.url.path}:{idempotency_key}"
     try:
         payload = await request.json()
     except ValueError:
         # Leave non-JSON input to FastAPI body validation.
-        yield None
-        return
+        return None
     body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(body.encode()).hexdigest()
-    reservation = f"{digest}:pending:{uuid.uuid4()}"
-    replay_id = None
-    try:
-        while not await redis.set(key, reservation, ex=60, nx=True):
-            saved = await redis.get(key)
-            if saved is None:
-                continue  # Released between SET and GET. Compete for ownership again.
-            if isinstance(saved, bytes):
-                saved = saved.decode()
-            previous, state, value = saved.split(":")
-            if previous != digest:
-                raise AppError(
-                    "This key was used with different form values.",
-                    status_code=422,
-                    code="IDEMPOTENCY_KEY_REUSED",
-                )
-            if state == "pending":
-                raise ConflictError("Submission in progress.", code="IDEMPOTENCY_IN_PROGRESS")
-            replay_id = uuid.UUID(value)
-            break
-    except (RedisError, OSError, ValueError):
-        logger.warning("Idempotency unavailable, allowing request")
-        yield None
-        return
-
-    if replay_id is not None:
+    row = IdempotencyKey(
+        created_id=uuid.uuid4(),
+        user_id=user.id,
+        operation=f"{request.method} {request.url.path}",
+        key=idempotency_key,
+        body_digest=digest,
+    )
+    while not await _insert(db, row):
+        saved = await db.scalar(
+            select(IdempotencyKey).filter_by(
+                user_id=row.user_id, operation=row.operation, key=row.key
+            )
+        )
+        if saved is None:
+            continue  # Cleanup deleted the expired key after the conflict.
+        if saved.body_digest != digest:
+            raise AppError(
+                "This key was used with different form values.",
+                status_code=422,
+                code="IDEMPOTENCY_KEY_REUSED",
+            )
         response.headers["Idempotency-Replayed"] = "true"
-        yield Submission(replay_id=replay_id)
-        return
-
-    submission = Submission()
-    try:
-        yield submission
-    finally:
-        # Keyed on the committed row, not on the response: if building the reply
-        # fails afterwards, a retry must find the row instead of adding another.
-        # A crash after SQL commit but before this Redis write can allow a duplicate.
-        created = submission.created_id
-        result = f"{digest}:done:{created}" if created is not None else ""
-        try:
-            await redis.eval(_FINISH, 1, key, reservation, result, 86400)
-        except (RedisError, OSError):
-            logger.warning("Could not finalize idempotency reservation")
+        return Submission(saved.created_id, replay_id=saved.created_id)
+    return Submission(row.created_id)
 
 
-CreateSubmission = Annotated[Submission | None, Depends(reserve, scope="function")]
+CreateSubmission = Annotated[Submission | None, Depends(reserve)]

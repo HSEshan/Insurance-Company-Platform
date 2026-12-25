@@ -65,9 +65,9 @@ async def record_payment(
     """Post a premium payment against one installment."""
     if submission and submission.replay_id:
         return await get_payment(submission.replay_id, current_user, db)
-    payment = await payment_service.record_premium_payment(db, current_user, payload)
-    if submission:
-        submission.created_id = payment.id
+    payment = await payment_service.record_premium_payment(
+        db, current_user, payload, created_id=submission.created_id if submission else None
+    )
     return ok(await payment_service.get_payment_read(db, payment.id, current_user))
 
 

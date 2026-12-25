@@ -280,7 +280,13 @@ async def _insert_note(db: AsyncSession, actor: User | None, note: ClaimNote) ->
     return note
 
 
-async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> Claim:
+async def submit_claim(
+    db: AsyncSession,
+    actor: User,
+    payload: ClaimCreate,
+    *,
+    created_id: uuid.UUID | None = None,
+) -> Claim:
     policy = await db.scalar(select(Policy).where(Policy.id == payload.policy_id))
     if policy is None:
         raise NotFoundError("Policy not found.", code="POLICY_NOT_FOUND")
@@ -348,6 +354,7 @@ async def submit_claim(db: AsyncSession, actor: User, payload: ClaimCreate) -> C
     )
 
     claim = Claim(
+        id=created_id or uuid.uuid4(),
         claim_number=await next_claim_number(db),
         policy_id=policy.id,
         customer_id=policy.customer_id,

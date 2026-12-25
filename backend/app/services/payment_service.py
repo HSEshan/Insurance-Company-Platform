@@ -141,7 +141,11 @@ async def _check_installment_balance(
 
 
 async def record_premium_payment(
-    db: AsyncSession, actor: User, payload: PaymentCreate
+    db: AsyncSession,
+    actor: User,
+    payload: PaymentCreate,
+    *,
+    created_id: uuid.UUID | None = None,
 ) -> Payment:
     if actor.role not in _RECORDERS:
         raise ForbiddenError("Only an agent or manager can record payments.")
@@ -162,6 +166,7 @@ async def record_premium_payment(
         )
 
     payment = Payment(
+        id=created_id or uuid.uuid4(),
         schedule_id=schedule.id,
         customer_id=policy.customer_id,
         payment_type=PaymentType.premium,

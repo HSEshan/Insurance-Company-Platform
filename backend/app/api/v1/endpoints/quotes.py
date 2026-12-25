@@ -144,9 +144,9 @@ async def create_quote(
 ) -> dict:
     if submission and submission.replay_id:
         return await get_quote(submission.replay_id, current_user, db)
-    quote = await quote_service.create_quote(db, current_user, payload)
-    if submission:
-        submission.created_id = quote.id
+    quote = await quote_service.create_quote(
+        db, current_user, payload, created_id=submission.created_id if submission else None
+    )
     return ok(quote_service.to_read(quote))
 
 

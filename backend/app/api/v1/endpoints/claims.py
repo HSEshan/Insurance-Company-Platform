@@ -118,9 +118,9 @@ async def submit_claim(
 ) -> dict:
     if submission and submission.replay_id:
         return await get_claim(submission.replay_id, current_user, db)
-    claim = await claim_service.submit_claim(db, current_user, payload)
-    if submission:
-        submission.created_id = claim.id
+    claim = await claim_service.submit_claim(
+        db, current_user, payload, created_id=submission.created_id if submission else None
+    )
     # The response carries the provisional synchronous score; the worker adds
     # the audit-log signals. If Redis is down the re-score runs as a tracked
     # background task on this loop (own session, row lock), not awaited here.

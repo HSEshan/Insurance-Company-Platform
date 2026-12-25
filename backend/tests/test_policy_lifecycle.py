@@ -567,3 +567,17 @@ async def test_quote_for_a_since_declined_customer_cannot_be_bound() -> None:
     assert exc.value.code == "CUSTOMER_DECLINED" and exc.value.status_code == 422
     assert quote.status == QuoteStatus.approved
     assert db.rows(Policy) == []
+
+
+async def test_unrepresentable_existing_term() -> None:
+    quote = make_quote(effective=date.max)
+    db = MemoryDB(quote)
+    with pytest.raises(AppError) as exc:
+        await policy_service.bind_quote(db, quote.id, make_user(UserRole.agent))
+    assert exc.value.status_code == 422
+    assert not db.added and not db.commits
+    assert quote.status == QuoteStatus.approved
+
+
+def test_last_full_term() -> None:
+    assert policy_service._expiration_date(date(9999, 1, 1)) == date.max

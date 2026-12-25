@@ -192,15 +192,18 @@ async def test_partial_then_remainder_settles_and_then_refuses_more(ledger: Ledg
 
 
 @pytest.mark.parametrize("method", sorted(billing.SELF_REFERENCING_METHODS))
+@pytest.mark.parametrize("reference", [None, " \t "])
 async def test_paper_payments_need_a_reference_number(
-    ledger: Ledger, method: PaymentMethod
+    ledger: Ledger, method: PaymentMethod, reference: str | None
 ) -> None:
     policy = make_policy()
     schedule = make_schedule(policy)
     db = LedgerSession(ledger, schedule, policy)
     with pytest.raises(AppError) as exc:
         await payment_service.record_premium_payment(
-            db, make_user(UserRole.agent), pay(schedule, "10", method=method)
+            db,
+            make_user(UserRole.agent),
+            pay(schedule, "10", method=method, reference_number=reference),
         )
     assert exc.value.code == "REFERENCE_REQUIRED"
 

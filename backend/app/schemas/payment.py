@@ -24,7 +24,7 @@ class PaymentCreate(BaseModel):
 
 
 class PaymentVoid(BaseModel):
-    reason: str = Field(min_length=3, max_length=500)
+    reason: str = Field(min_length=3, max_length=500, pattern=r"\S")
 
 
 class PaymentRead(BaseModel):

@@ -18,7 +18,7 @@ from app.models.enums import (
 
 
 class PolicyCancel(BaseModel):
-    reason: str = Field(min_length=1, max_length=2000)
+    reason: str = Field(min_length=1, max_length=2000, pattern=r"\S")
 
 
 class PolicyBindRequest(BaseModel):

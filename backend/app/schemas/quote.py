@@ -26,6 +26,9 @@ from app.models.enums import (
 from app.services.rating.inputs import AutoRatingInput, HomeRatingInput, LifeRatingInput
 from app.services.rating.result import RatingFactor
 
+# The inclusive one-year term must end by date.max.
+LATEST_EFFECTIVE_DATE = date(date.max.year, 1, 1)
+
 
 # --------------------------------------------------------------------------- #
 # Policy detail payloads stored on the quote and copied at bind time
@@ -107,7 +110,7 @@ class QuoteCreate(BaseModel):
 
     customer_id: uuid.UUID | None = None
     policy_type: PolicyType
-    effective_date: date
+    effective_date: date = Field(le=LATEST_EFFECTIVE_DATE)
     notes: str | None = None
 
     auto_rating: AutoRatingInput | None = None
@@ -136,7 +139,7 @@ class QuoteCreate(BaseModel):
 class QuoteUpdate(BaseModel):
     """Patch a draft quote. Only provided fields are applied."""
 
-    effective_date: date | None = None
+    effective_date: date | None = Field(default=None, le=LATEST_EFFECTIVE_DATE)
     notes: str | None = None
     auto_rating: AutoRatingInput | None = None
     auto_details: AutoDetailsCreate | None = None

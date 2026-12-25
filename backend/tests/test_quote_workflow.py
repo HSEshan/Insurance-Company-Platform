@@ -828,3 +828,21 @@ async def test_edit_that_declines_a_quote_is_audited() -> None:
     audit = db.added_of(AuditLog)[-1]
     assert audit.old_value["status"] == "draft"
     assert audit.new_value["status"] == "rejected"
+
+
+async def test_ignored_fields_omitted_from_quote_audit() -> None:
+    quote = make_quote(QuoteStatus.draft)
+    db = MemoryDB(quote)
+    patch = QuoteUpdate(notes=None, home_rating=home_rating(), auto_details=None)
+    await quote_service.update_quote(db, quote.id, patch)
+    assert db.added_of(AuditLog)[0].new_value["fields"] == ["notes"]
+
+
+@pytest.mark.parametrize("create", [True, False])
+def test_unrepresentable_policy_term(create: bool) -> None:
+    from pydantic import ValidationError
+
+    data = auto_payload().model_dump() if create else {}
+    data["effective_date"] = date.max
+    with pytest.raises(ValidationError):
+        (QuoteCreate if create else QuoteUpdate).model_validate(data)

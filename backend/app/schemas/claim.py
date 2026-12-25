@@ -30,11 +30,11 @@ class ClaimApprove(BaseModel):
 
 
 class ClaimReject(BaseModel):
-    reason: str = Field(min_length=1, max_length=4000)
+    reason: str = Field(min_length=1, max_length=4000, pattern=r"\S")
 
 
 class ClaimDispute(BaseModel):
-    reason: str = Field(min_length=1, max_length=4000)
+    reason: str = Field(min_length=1, max_length=4000, pattern=r"\S")
 
 
 class ClaimResolveDispute(BaseModel):
@@ -51,7 +51,7 @@ class ClaimResolveDispute(BaseModel):
 
 
 class ClaimNoteCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=10000)
+    body: str = Field(min_length=1, max_length=10000, pattern=r"\S")
     note_type: ClaimNoteType = ClaimNoteType.internal
     is_visible_to_customer: bool = False
 

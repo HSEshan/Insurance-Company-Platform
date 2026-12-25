@@ -158,7 +158,9 @@ async def record_premium_payment(
 
     await _check_installment_balance(db, schedule, payload.amount)
 
-    if payload.method in billing.SELF_REFERENCING_METHODS and not payload.reference_number:
+    if payload.method in billing.SELF_REFERENCING_METHODS and not (
+        payload.reference_number or ""
+    ).strip():
         raise AppError(
             f"A reference number is required for {payload.method.value} payments.",
             code="REFERENCE_REQUIRED",

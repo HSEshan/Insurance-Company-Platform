@@ -256,7 +256,12 @@ async def update_quote(
 
     old_status = quote.status.value
     old_premium = quote.quoted_premium
-    data = payload.model_dump(exclude_unset=True)
+    fields = {"effective_date", "notes"}
+    for suffix in ("rating", "details"):
+        field = f"{quote.policy_type.value}_{suffix}"
+        if getattr(payload, field) is not None:
+            fields.add(field)
+    data = payload.model_dump(exclude_unset=True, include=fields)
     if "effective_date" in data:
         quote.effective_date = data["effective_date"]
     if "notes" in data:

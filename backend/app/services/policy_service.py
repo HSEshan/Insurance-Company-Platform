@@ -40,6 +40,7 @@ from app.schemas.policy import (
     PolicyRead,
     PremiumScheduleRead,
 )
+from app.schemas.quote import LATEST_EFFECTIVE_DATE
 from app.services import audit_service, billing, notification_service
 
 _CENTS = Decimal("0.01")
@@ -120,6 +121,10 @@ async def next_policy_number(db: AsyncSession, policy_type: PolicyType) -> str:
 
 
 def _expiration_date(effective: date) -> date:
+    if effective > LATEST_EFFECTIVE_DATE:
+        raise AppError("Policy term exceeds date range.", code="INVALID_TERM", status_code=422)
+    if effective == LATEST_EFFECTIVE_DATE:
+        return date.max
     return _add_months(effective, 12) - timedelta(days=1)
 
 
@@ -192,8 +197,9 @@ async def bind_quote(
         )
 
     _validate_quote_details(quote)
-    policy_number = await next_policy_number(db, quote.policy_type)
     effective = quote.effective_date
+    expiration = _expiration_date(effective)
+    policy_number = await next_policy_number(db, quote.policy_type)
     policy = Policy(
         policy_number=policy_number,
         customer_id=quote.customer_id,
@@ -201,7 +207,7 @@ async def bind_quote(
         policy_type=quote.policy_type,
         status=PolicyStatus.active,
         effective_date=effective,
-        expiration_date=_expiration_date(effective),
+        expiration_date=expiration,
         annual_premium=quote.quoted_premium,
         payment_frequency=payment_frequency,
         agent_id=actor.id if actor.role != UserRole.customer else quote.agent_id,

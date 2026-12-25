@@ -7,13 +7,16 @@ broker message must never lose a user-visible notification.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.customer import Customer
 from app.models.enums import NotificationType, UserRole
@@ -35,7 +38,10 @@ async def emit(
     related_entity_id: uuid.UUID | None = None,
 ) -> Notification:
     """Persist an in-app notification. Caller commits, then ``queue_email``."""
+    now = datetime.now(UTC) if settings.EMAIL_NOTIFICATIONS_ENABLED else None
     notification = Notification(
+        email_requested_at=now,
+        email_next_attempt_at=now + timedelta(minutes=3) if now else None,
         user_id=user_id,
         type=notification_type,
         title=title,
@@ -51,6 +57,8 @@ async def emit(
 
 def queue_email(notification_id: uuid.UUID) -> None:
     """Enqueue email delivery after the surrounding transaction has committed."""
+    if not settings.EMAIL_NOTIFICATIONS_ENABLED:
+        return
     from app.workers import tasks as worker_tasks
 
     worker_tasks.enqueue(
@@ -247,25 +255,98 @@ async def get_notification(db: AsyncSession, notification_id: uuid.UUID) -> Noti
     return notification
 
 
+MAX_ATTEMPTS = 5
+MAX_AGE = timedelta(hours=24)
+
+
 async def deliver_email(db: AsyncSession, notification_id: uuid.UUID) -> bool:
-    """Load a notification + recipient and send the email. Idempotent."""
+    if not settings.EMAIL_NOTIFICATIONS_ENABLED:
+        return False
+    notification = await get_notification(db, notification_id)
+    return await _deliver_locked(db, notification)
+
+
+async def _deliver_locked(db: AsyncSession, notification: Notification) -> bool:
     from app.services import email_service
 
-    notification = await get_notification(db, notification_id)
     if notification.sent_via_email:
         return True
+    now = datetime.now(UTC)
+    requested = notification.email_requested_at
+    # Rows written by the previous version have no request time. A task that names
+    # one still delivers it; only the sweep leaves them alone.
+    if (
+        requested is not None and requested <= now - MAX_AGE
+    ) or notification.email_attempts >= MAX_ATTEMPTS:
+        return False
+    due = notification.email_next_attempt_at
+    if notification.email_attempts and due and due > now:
+        return False
 
+    # Reserve the attempt across the commit gap, even if SMTP or the worker dies.
+    notification_id = notification.id
+    attempt = notification.email_attempts + 1
+    notification.email_attempts = attempt
+    notification.email_next_attempt_at = now + timedelta(minutes=5 * 3 ** (attempt - 1))
+    await db.commit()
+
+    notification = await get_notification(db, notification_id)
+    if notification.sent_via_email or notification.email_attempts != attempt:
+        return notification.sent_via_email
+    if requested is not None and requested <= datetime.now(UTC) - MAX_AGE:
+        return False
     user = await db.scalar(select(User).where(User.id == notification.user_id))
     if user is None or not user.email:
         logger.warning("No email for user %s", notification.user_id)
+        await db.rollback()
         return False
 
     sent = await email_service.send_email(
         to=user.email,
         subject=notification.title or "InsureCo notification",
         body=notification.body or "",
+        message_id=f"<notification-{notification_id}@{settings.MAIL_FROM.rpartition('@')[2]}>",
     )
     if sent:
         notification.sent_via_email = True
         await db.commit()
+    else:
+        await db.rollback()
+    return sent
+
+
+async def sweep_emails(db: AsyncSession) -> int:
+    """Recover missed publishes and failed sends within the solo worker budget."""
+    if not settings.EMAIL_NOTIFICATIONS_ENABLED:
+        return 0
+    sent = 0
+    budget = asyncio.timeout(15)
+    try:
+        async with budget:
+            for _ in range(20):
+                now = datetime.now(UTC)
+                notification = await db.scalar(
+                    select(Notification)
+                    .where(
+                        Notification.sent_via_email.is_(False),
+                        Notification.email_requested_at.is_not(None),
+                        Notification.email_requested_at > now - MAX_AGE,
+                        # Bound the index scan even as expired requests accumulate.
+                        Notification.email_next_attempt_at > now - MAX_AGE,
+                        Notification.email_next_attempt_at <= now,
+                        Notification.email_attempts < MAX_ATTEMPTS,
+                    )
+                    .order_by(Notification.email_next_attempt_at)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )
+                if notification is None:
+                    break
+                sent += await _deliver_locked(db, notification)
+    except TimeoutError:
+        if not budget.expired():
+            raise
+        logger.warning("Notification email sweep reached its time limit")
+        await db.rollback()
     return sent

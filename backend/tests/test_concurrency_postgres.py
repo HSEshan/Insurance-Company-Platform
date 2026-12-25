@@ -42,7 +42,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -90,6 +90,7 @@ from app.services import (
     billing,
     claim_service,
     email_service,
+    notification_service,
     payment_service,
     pdf_service,
     scheduler_service,
@@ -955,12 +956,129 @@ async def test_two_super_admins_cannot_remove_each_other(
 # --------------------------------------------------------------------------- #
 # Notification email
 # --------------------------------------------------------------------------- #
+async def pending_notice(env: Env, user: User, *, rollback: bool = False) -> uuid.UUID:
+    async with env.sessions() as db:
+        note = await notification_service.emit(
+            db, user_id=user.id, notification_type=NotificationType.general,
+            title="T", body="B",
+        )
+        nid = note.id
+        assert note.email_next_attempt_at is not None
+        note.email_requested_at = datetime.now(UTC) - timedelta(minutes=10)
+        note.email_next_attempt_at = datetime.now(UTC) - timedelta(minutes=7)
+        await db.flush()
+        if rollback:
+            await db.rollback()
+        else:
+            await db.commit()
+        return nid
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+async def test_sweep_without_publish(
+    env: Env, monkeypatch: pytest.MonkeyPatch, rollback: bool
+) -> None:
+    user = await env.user(UserRole.agent)
+    nid = await pending_notice(env, user, rollback=rollback)
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(email_service, "send_email", send)
+    assert await env.in_session(notification_service.sweep_emails) == int(not rollback)
+    assert await env.in_session(notification_service.sweep_emails) == 0
+    assert send.await_count == int(not rollback)
+    if not rollback:
+        note = await env.get(Notification, nid)
+        assert note.sent_via_email and note.email_attempts == 1
+
+
+async def test_sweep_passes_locked_notice_and_ignores_legacy_rows(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = await env.user(UserRole.agent)
+    legacy = Notification(user_id=user.id, type=NotificationType.general)
+    await env.add(legacy)
+    locked = await pending_notice(env, user)
+    ready = await pending_notice(env, user)
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(email_service, "send_email", send)
+
+    await env.gate.close(Notification, locked)
+    assert await asyncio.wait_for(
+        env.in_session(notification_service.sweep_emails), WAIT_SECONDS
+    ) == 1
+    assert (await env.get(Notification, ready)).sent_via_email
+    assert (await env.get(Notification, locked)).email_attempts == 0
+    await env.gate.open()
+    assert await env.in_session(notification_service.sweep_emails) == 1
+    assert (await env.get(Notification, legacy.id)).email_attempts == 0
+    assert send.await_count == 2
+
+
+@pytest.mark.parametrize("normal", [False, True])
+async def test_sweep_skips_inflight_email(
+    env: Env, monkeypatch: pytest.MonkeyPatch, normal: bool
+) -> None:
+    user = await env.user(UserRole.agent)
+    nid = await pending_notice(env, user)
+    sending, release = asyncio.Event(), asyncio.Event()
+    sent = []
+
+    async def slow_send(**kwargs: Any) -> bool:
+        sent.append(kwargs["to"])
+        sending.set()
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(email_service, "send_email", slow_send)
+    first = env.start(
+        worker_tasks._send_notification_email(str(nid))
+        if normal else env.in_session(notification_service.sweep_emails)
+    )
+    await asyncio.wait_for(sending.wait(), WAIT_SECONDS)
+    assert (await env.get(Notification, nid)).email_attempts == 1
+    assert await asyncio.wait_for(
+        env.in_session(notification_service.sweep_emails), WAIT_SECONDS
+    ) == 0
+    release.set()
+    assert await env.finish(first) == [1]
+    assert sent == [user.email]
+    assert (await env.get(Notification, nid)).sent_via_email
+
+
+async def test_attempt_survives_failed_commit_after_smtp(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nid = await pending_notice(env, await env.user(UserRole.agent))
+    ids = []
+
+    async with env.sessions() as db:
+        async def accepted(**kwargs: Any) -> bool:
+            ids.append(kwargs["message_id"])
+            monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("lost")))
+            return True
+
+        monkeypatch.setattr(email_service, "send_email", accepted)
+        with pytest.raises(RuntimeError, match="lost"):
+            await notification_service.deliver_email(db, nid)
+
+    assert not await worker_tasks._send_notification_email(str(nid))
+    async with env.sessions() as retry:
+        note = await retry.get(Notification, nid)
+        assert note and note.email_attempts == 1 and not note.sent_via_email
+        note.email_next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
+        await retry.commit()
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(email_service, "send_email", send)
+    assert await env.in_session(notification_service.sweep_emails) == 1
+    assert ids == [send.await_args.kwargs["message_id"]]
+
+
 async def test_overlapping_email_tasks_send_one_email(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user = await env.user(UserRole.agent)
     notification = Notification(
-        id=uuid.uuid4(), user_id=user.id, type=NotificationType.general, title="T", body="B"
+        id=uuid.uuid4(), user_id=user.id, type=NotificationType.general, title="T", body="B",
+        email_requested_at=datetime.now(UTC),
     )
     await env.add(notification)
     sent: list[str] = []

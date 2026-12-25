@@ -398,7 +398,10 @@ async def test_customer_dashboard_cards() -> None:
     db = ScriptedDB(
         scalar=[customer, 4],
         execute=[
-            [(with_due, installment.due_date, installment.amount_due), (no_due, None, None)]
+            [
+                (with_due, installment.due_date, installment.amount_due, None),
+                (no_due, None, None, None),
+            ]
         ],
         scalars=[[claim], [payment]],
     )

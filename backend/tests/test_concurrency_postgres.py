@@ -1155,7 +1155,9 @@ async def test_attempt_survives_failed_commit_after_smtp(
         with pytest.raises(RuntimeError, match="lost"):
             await notification_service.deliver_email(db, nid)
 
-    assert not await worker_tasks._send_notification_email(str(nid))
+    # A duplicate task before the retry is due sends nothing.
+    with pytest.raises(RuntimeError, match="delivery failed"):
+        await worker_tasks._send_notification_email(str(nid))
     async with env.sessions() as retry:
         note = await retry.get(Notification, nid)
         assert note and note.email_attempts == 1 and not note.sent_via_email

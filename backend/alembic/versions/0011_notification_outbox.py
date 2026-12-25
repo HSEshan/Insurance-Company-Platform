@@ -4,8 +4,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0010_notification_outbox"
-down_revision = "0009_endorsement_number_width"
+revision = "0011_notification_outbox"
+down_revision = "0010_idempotency_keys"
 branch_labels = None
 depends_on = None
 

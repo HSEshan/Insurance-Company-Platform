@@ -89,7 +89,7 @@ def _revisions_base_to_head() -> list[tuple[str, str]]:
     return out
 
 
-HEAD = "0010_idempotency_keys"
+HEAD = "0011_notification_outbox"
 PRE_0009 = "0008_claim_indexes"
 
 
@@ -284,12 +284,12 @@ def db() -> Iterator[ScratchDB]:
 # --------------------------------------------------------------------------- #
 
 
-def test_single_linear_history_ending_at_0010() -> None:
+def test_single_linear_history_ending_at_0011() -> None:
     script = _script()
     assert script.get_heads() == [HEAD]
     revs = _revisions_base_to_head()
     assert revs[0] == ("0001_initial", "base")
-    assert revs[-1] == (HEAD, "0009_endorsement_number_width")
+    assert revs[-1] == (HEAD, "0010_idempotency_keys")
     # Linear: each revision's parent is the previous one.
     for (prev, _), (_, down) in zip(revs, revs[1:], strict=False):
         assert down == prev
@@ -494,10 +494,27 @@ def test_0010_adds_keys_to_an_existing_database(db: ScratchDB) -> None:
     user_id = uuid.uuid4()
     db.execute("INSERT INTO users (id) VALUES ($1)", user_id)
     db.alembic("stamp", "0009_endorsement_number_width")
-    db.alembic("upgrade", "head")
+    db.alembic("upgrade", "0010_idempotency_keys")
     assert db.fetch("SELECT id FROM users")[0]["id"] == user_id
     assert not db.fetch("SELECT * FROM idempotency_keys")
     assert db.fetch(
         "SELECT indexname FROM pg_indexes WHERE tablename = 'idempotency_keys' "
         "AND indexname = 'ix_idempotency_keys_created_at'"
+    )
+
+
+def test_0011_never_asks_for_email_on_existing_notices(db: ScratchDB) -> None:
+    # Bypass 0001, which would already create the columns from current metadata.
+    db.execute(
+        "CREATE TABLE notifications (id uuid PRIMARY KEY, sent_via_email bool NOT NULL)"
+    )
+    db.execute("INSERT INTO notifications VALUES ($1, false)", uuid.uuid4())
+    db.alembic("stamp", "0010_idempotency_keys")
+    db.alembic("upgrade", "0011_notification_outbox")
+    (row,) = db.fetch("SELECT * FROM notifications")
+    assert row["email_requested_at"] is None and row["email_next_attempt_at"] is None
+    assert row["email_attempts"] == 0
+    # The previous version keeps running during a deploy and names neither column.
+    db.execute(
+        "INSERT INTO notifications (id, sent_via_email) VALUES ($1, false)", uuid.uuid4()
     )

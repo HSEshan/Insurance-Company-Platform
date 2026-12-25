@@ -109,6 +109,40 @@ def seed(db, n):
     return actor, customer
 
 
+async def test_dashboard_next_payment_is_remaining_balance(db):
+    actor, customer = seed(db, 2)
+    sql = db.session.connection().exec_driver_sql
+    for day, status, amount in [
+        (2, "completed", "0.50"),
+        (2, "completed", "0.25"),
+        (2, "voided", "0.75"),
+        (2, "pending", "0.25"),
+        (3, "completed", "1.00"),
+    ]:
+        sql(
+            "INSERT INTO payments (id, customer_id, schedule_id, payment_type, status, amount)"
+            "SELECT ?, ?, id, 'premium', ?, CAST(? AS NUMERIC) "
+            "FROM premium_schedules WHERE due_date = ?",
+            (uuid.uuid4().hex, customer.hex, status, amount, f"2026-01-0{day}"),
+        )
+    db.sql.clear()
+    card = (await reports.customer_dashboard(db, actor)).active_policies[0]
+    assert card.next_payment_amount == Decimal("1.25")
+    assert len(db.sql) == 5
+
+
+async def test_dashboard_includes_all_open_claims(db):
+    actor, customer = seed(db, 1)
+    for i in range(12):
+        db.session.connection().exec_driver_sql(
+            "INSERT INTO claims (id, customer_id, claim_number, status, incident_date) "
+            "VALUES (?, ?, ?, ?, '2026-01-01')",
+            (uuid.uuid4().hex, customer.hex, str(i), "submitted" if i < 11 else "closed"),
+        )
+    claims = (await reports.customer_dashboard(db, actor)).open_claims
+    assert {c.claim_number for c in claims} == {str(i) for i in range(11)}
+
+
 @pytest.mark.parametrize("n", [1, 12])
 async def test_dashboard(db, n):
     actor, _ = seed(db, n)

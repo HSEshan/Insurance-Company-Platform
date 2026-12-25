@@ -56,7 +56,7 @@ export function ClaimSubmitPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!policyId) {
+    if (!selected) {
       setError("Select a policy.");
       return;
     }

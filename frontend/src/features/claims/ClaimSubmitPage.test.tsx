@@ -1,7 +1,7 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
-import { button, failure, field, ok, page } from "../../test/page";
+import { button, failure, field, ok, page, testClient } from "../../test/page";
 import { API, server } from "../../test/server";
 
 import { ClaimSubmitPage } from "./ClaimSubmitPage";
@@ -22,6 +22,25 @@ async function start() {
 }
 
 describe("ClaimSubmitPage", () => {
+  it("requires a new selection when the chosen policy leaves the active list", async () => {
+    const client = testClient();
+    let active = [{ id: "p", policy_number: "TEST-P", policy_type: "home" }];
+    server.use(
+      http.get(API + "/policies", () => ok(active)),
+      http.post(API + "/claims", () => failure("Inactive policy")),
+    );
+    const user = page(<ClaimSubmitPage />, "customer", "/", "/", client);
+    await screen.findByRole("option", { name: /TEST-P/ });
+    await user.selectOptions(field("Policy"), "p");
+    await user.type(field("Description"), "Test event");
+    active = [];
+    await act(() => client.invalidateQueries({ queryKey: ["policies"] }));
+    await screen.findByText(/no active policies/i);
+    await user.click(button("Submit claim"));
+    expect(screen.getByText("Select a policy.")).toBeVisible();
+    expect(field("Description")).toHaveValue("Test event");
+  });
+
   it("requires a policy and counts only trimmed description characters", async () => {
     const user = await start();
     await user.click(button("Submit claim"));

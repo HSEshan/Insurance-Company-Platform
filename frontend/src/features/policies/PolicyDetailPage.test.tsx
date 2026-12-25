@@ -27,6 +27,26 @@ async function openPolicy(role: UserRole, status: string, payments = vi.fn(() =>
 }
 
 describe("PolicyDetailPage", () => {
+  it("keeps a new endorsement draft typed while the previous request completes", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    server.use(http.post(endpoint + "/endorsements", async () => {
+      await pending;
+      return ok({});
+    }));
+    const user = await openPolicy("agent", "active");
+    await user.type(field("Description"), "First");
+    await user.click(button("Request endorsement"));
+    await user.clear(field("Description"));
+    await user.type(field("Description"), "Second");
+    await user.clear(field(/Premium impact/));
+    await user.type(field(/Premium impact/), "25");
+    finish();
+    await vi.waitFor(() => expect(button("Request endorsement")).toBeEnabled());
+    expect(field("Description")).toHaveValue("Second");
+    expect(field(/Premium impact/)).toHaveValue("25");
+  });
+
   it("does not carry a cancellation into another policy", async () => {
     server.use(
       http.get(API + "/policies/:id", ({ params }) => ok({

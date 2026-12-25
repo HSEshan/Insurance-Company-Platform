@@ -18,9 +18,11 @@ export function CustomersPage() {
   const [page, setPage] = useState(1);
 
   const ready = useFilterReady(search);
-  const { data, isPending, isError } = useQuery({
+  const { data, isPending, isError, isPlaceholderData, isFetching } = useQuery({
     queryKey: ["customers", { search, page }],
     enabled: ready,
+    // Returning from a vanished last page must refresh the cached total.
+    staleTime: 0,
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<CustomerListResponse> => {
       const res = await api.get<Envelope<CustomerListItem[]>>("/customers", {
@@ -50,6 +52,9 @@ export function CustomersPage() {
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+  if (data?.meta && !isPlaceholderData && !isFetching && !isError && page > totalPages) {
+    setPage(totalPages);
+  }
 
   return (
     <div className="space-y-6">

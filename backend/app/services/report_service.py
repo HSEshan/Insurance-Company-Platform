@@ -51,6 +51,7 @@ from app.schemas.report import (
     MonthCount,
     NamedCount,
 )
+from app.services import billing
 
 ZERO = Decimal("0.00")
 MONEY_Q = Decimal("0.01")
@@ -626,6 +627,7 @@ async def customer_dashboard(
     # Rank only this customer's open installments. Keep policies with no payment due.
     ranked = (
         select(
+            PremiumSchedule.id,
             PremiumSchedule.policy_id,
             PremiumSchedule.due_date,
             PremiumSchedule.amount_due,
@@ -643,15 +645,26 @@ async def customer_dashboard(
         )
         .subquery()
     )
+    paid = (
+        select(Payment.schedule_id, func.sum(Payment.amount).label("total"))
+        .where(
+            Payment.customer_id == customer.id,
+            Payment.status == PaymentStatus.completed,
+            Payment.schedule_id.is_not(None),
+        )
+        .group_by(Payment.schedule_id)
+        .subquery()
+    )
     policies = await db.stream(
-        select(Policy, ranked.c.due_date, ranked.c.amount_due)
+        select(Policy, ranked.c.due_date, ranked.c.amount_due, paid.c.total)
         .outerjoin(ranked, and_(ranked.c.policy_id == Policy.id, ranked.c.position == 1))
+        .outerjoin(paid, paid.c.schedule_id == ranked.c.id)
         .where(*active)
         .order_by(Policy.effective_date.desc())
         .execution_options(yield_per=500)
     )
     policy_cards: list[CustomerPolicyCard] = []
-    async for policy, due_date, amount_due in policies:
+    async for policy, due_date, amount_due, amount_paid in policies:
         policy_cards.append(
             CustomerPolicyCard(
                 id=policy.id,
@@ -659,7 +672,10 @@ async def customer_dashboard(
                 policy_type=policy.policy_type,
                 status=policy.status.value,
                 next_payment_date=due_date,
-                next_payment_amount=amount_due,
+                next_payment_amount=(
+                    billing.outstanding_balance(amount_due, amount_paid or ZERO)
+                    if amount_due is not None else None
+                ),
             )
         )
 
@@ -670,8 +686,7 @@ async def customer_dashboard(
                 Claim.customer_id == customer.id,
                 Claim.status.in_(OPEN_CLAIM_STATUSES),
             )
-            .order_by(Claim.created_at.desc())
-            .limit(10)
+            .order_by(Claim.created_at.desc(), Claim.id.desc())
         )
     ).all()
     claim_cards = [

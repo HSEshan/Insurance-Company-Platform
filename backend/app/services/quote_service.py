@@ -133,7 +133,13 @@ async def _assert_customer_insurable(db: AsyncSession, customer_id: uuid.UUID) -
     return customer
 
 
-async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Quote:
+async def create_quote(
+    db: AsyncSession,
+    actor: User,
+    payload: QuoteCreate,
+    *,
+    created_id: uuid.UUID | None = None,
+) -> Quote:
     customer_id = await _resolve_customer_id(db, actor, payload.customer_id)
     await _assert_customer_insurable(db, customer_id)
 
@@ -141,7 +147,7 @@ async def create_quote(db: AsyncSession, actor: User, payload: QuoteCreate) -> Q
     today = business_today()
 
     quote = Quote(
-        id=uuid.uuid4(),
+        id=created_id or uuid.uuid4(),
         customer_id=customer_id,
         policy_type=payload.policy_type,
         status=QuoteStatus.draft,

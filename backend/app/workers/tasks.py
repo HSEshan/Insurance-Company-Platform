@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine
 from app.services import pdf_service, scheduler_service
@@ -69,7 +71,11 @@ def check_overdue_premiums() -> dict[str, int]:
 
 @celery_app.task(name="app.workers.tasks.cleanup_storage")
 def cleanup_storage() -> dict[str, int]:
-    result = _run(lambda: _with_session(scheduler_service.cleanup_storage))
+    async def sweep(db: AsyncSession) -> scheduler_service.CleanupResult:
+        await scheduler_service.cleanup_idempotency_keys(db)
+        return await scheduler_service.cleanup_storage(db)
+
+    result = _run(lambda: _with_session(sweep))
     logger.info(
         "Storage cleanup: temp=%s orphans=%s",
         result.temp_deleted,

@@ -108,11 +108,14 @@ def test_cleanup_storage_task_summarises_the_sweep(worker, monkeypatch, caplog) 
     async def _cleanup(db):
         return CleanupResult(temp_deleted=4, orphan_deleted=5)
 
+    purge = AsyncMock()
+    monkeypatch.setattr(scheduler_service, "cleanup_idempotency_keys", purge)
     monkeypatch.setattr(scheduler_service, "cleanup_storage", _cleanup)
 
     with caplog.at_level(logging.INFO, logger=tasks.logger.name):
         result = tasks.cleanup_storage.run()
 
+    purge.assert_awaited_once_with(FakeSession.opened[0])
     assert result == {"temp_deleted": 4, "orphan_deleted": 5}
     assert worker["engine"].disposed == 1
     assert "Storage cleanup: temp=4 orphans=5" in caplog.text
@@ -122,7 +125,7 @@ def test_engine_is_disposed_even_when_the_task_body_fails(worker, monkeypatch) -
     async def _boom(db):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(scheduler_service, "cleanup_storage", _boom)
+    monkeypatch.setattr(scheduler_service, "cleanup_idempotency_keys", _boom)
 
     with pytest.raises(RuntimeError, match="db down"):
         tasks.cleanup_storage.run()

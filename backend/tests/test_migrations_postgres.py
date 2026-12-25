@@ -89,7 +89,7 @@ def _revisions_base_to_head() -> list[tuple[str, str]]:
     return out
 
 
-HEAD = "0009_endorsement_number_width"
+HEAD = "0010_idempotency_keys"
 PRE_0009 = "0008_claim_indexes"
 
 
@@ -284,12 +284,12 @@ def db() -> Iterator[ScratchDB]:
 # --------------------------------------------------------------------------- #
 
 
-def test_single_linear_history_ending_at_0009() -> None:
+def test_single_linear_history_ending_at_0010() -> None:
     script = _script()
     assert script.get_heads() == [HEAD]
     revs = _revisions_base_to_head()
     assert revs[0] == ("0001_initial", "base")
-    assert revs[-1] == (HEAD, PRE_0009)
+    assert revs[-1] == (HEAD, "0009_endorsement_number_width")
     # Linear: each revision's parent is the previous one.
     for (prev, _), (_, down) in zip(revs, revs[1:], strict=False):
         assert down == prev
@@ -486,3 +486,18 @@ def test_chat_refresh_after_commit(db: ScratchDB, monkeypatch: pytest.MonkeyPatc
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_0010_adds_keys_to_an_existing_database(db: ScratchDB) -> None:
+    # Bypass 0001, which would already create the table from current metadata.
+    db.execute("CREATE TABLE users (id uuid PRIMARY KEY)")
+    user_id = uuid.uuid4()
+    db.execute("INSERT INTO users (id) VALUES ($1)", user_id)
+    db.alembic("stamp", "0009_endorsement_number_width")
+    db.alembic("upgrade", "head")
+    assert db.fetch("SELECT id FROM users")[0]["id"] == user_id
+    assert not db.fetch("SELECT * FROM idempotency_keys")
+    assert db.fetch(
+        "SELECT indexname FROM pg_indexes WHERE tablename = 'idempotency_keys' "
+        "AND indexname = 'ix_idempotency_keys_created_at'"
+    )

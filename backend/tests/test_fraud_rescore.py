@@ -370,7 +370,8 @@ async def test_submit_endpoint_enqueues_scoring_after_commit(monkeypatch) -> Non
     order: list[str] = []
     claim, _policy, _customer = _fixture()
 
-    async def _submit(db, actor, payload):
+    async def _submit(db, actor, payload, *, created_id=None):
+        assert created_id is None
         order.append("submitted")  # submit_claim commits before returning
         return claim
 

@@ -7,6 +7,7 @@ from app.models.chat import ChatMessage, ChatSession
 from app.models.claim import Claim, ClaimNote
 from app.models.customer import Customer
 from app.models.document import Document
+from app.models.idempotency import IdempotencyKey
 from app.models.notification import Notification
 from app.models.policy import (
     Beneficiary,
@@ -35,6 +36,7 @@ __all__ = [
     "Claim",
     "ClaimNote",
     "Document",
+    "IdempotencyKey",
     "Notification",
     "AuditLog",
     "ChatSession",

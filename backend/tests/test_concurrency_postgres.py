@@ -57,6 +57,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core import storage
 from app.core.database import get_db
+from app.core.exceptions import ForbiddenError
 from app.core.redis_client import get_redis
 from app.core.security import create_access_token, password_fingerprint
 from app.main import app
@@ -81,6 +82,7 @@ from app.models.enums import (
     QuoteStatus,
     UserRole,
 )
+from app.models.idempotency import IdempotencyKey
 from app.models.notification import Notification
 from app.models.policy import Endorsement, Policy
 from app.models.quote import Quote
@@ -199,17 +201,20 @@ class Env:
         return task
 
     async def call(
-        self, actor: User, method: str, path: str, json: Any = None
+        self, actor: User, method: str, path: str, json: Any = None, *, key: str | None = None
     ) -> httpx.Response:
         token = create_access_token(
             str(actor.id), {"pwf": password_fingerprint(actor.hashed_password)}
         )
+        headers = {"Authorization": f"Bearer {token}"}
+        if key:
+            headers["Idempotency-Key"] = key
         # An unhandled database error (a deadlock, say) is raised, not a bare 500.
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test/api/v1"
         ) as client:
             return await client.request(
-                method, path, json=json, headers={"Authorization": f"Bearer {token}"}
+                method, path, json=json, headers=headers
             )
 
     async def in_session(self, work: Callable[..., Awaitable[Any]], *args: Any) -> Any:
@@ -546,6 +551,96 @@ async def test_fraud_rescore_leaves_a_claim_decided_meanwhile_alone(env: Env) ->
 # --------------------------------------------------------------------------- #
 def cash(schedule: PremiumSchedule, amount: str) -> dict[str, str]:
     return {"schedule_id": str(schedule.id), "amount": amount, "method": "cash"}
+
+
+async def test_payment_retry_waits_then_replays(env: Env) -> None:
+    agent = await env.user(UserRole.agent)
+    schedule = await env.installment(await env.policy())
+    body = cash(schedule, "20")
+    await env.gate.close(PremiumSchedule, schedule.id)
+    first, retry = await env.queue_up(
+        env.call(agent, "POST", "/payments", body, key="payment1"),
+        env.call(agent, "POST", "/payments", body, key="payment1"),
+    )
+    assert codes([first, retry]) == [(201, None), (201, None)]
+    assert "Idempotency-Replayed" not in first.headers
+    assert retry.headers["Idempotency-Replayed"] == "true"
+    [payment] = await env.all(Payment)
+    assert first.json()["data"]["id"] == retry.json()["data"]["id"] == str(payment.id)
+    [saved] = await env.all(IdempotencyKey)
+    assert saved.created_id == payment.id
+
+    changed = await env.call(agent, "POST", "/payments", cash(schedule, "21"), key="payment1")
+    assert codes([changed]) == [(422, "IDEMPOTENCY_KEY_REUSED")]
+    assert await env.collected(schedule.id) == Decimal("20")
+
+
+async def test_retry_takes_over_after_rollback(env: Env) -> None:
+    agent = await env.user(UserRole.agent)
+    schedule = await env.installment(await env.policy())
+    await env.gate.close(PremiumSchedule, schedule.id)
+    failed, corrected = await env.queue_up(
+        env.call(agent, "POST", "/payments", cash(schedule, "101"), key="payment1"),
+        env.call(agent, "POST", "/payments", cash(schedule, "20"), key="payment1"),
+    )
+    assert codes([failed, corrected]) == [(422, "PAYMENT_EXCEEDS_BALANCE"), (201, None)]
+    assert "Idempotency-Replayed" not in corrected.headers
+    [payment] = await env.all(Payment)
+    [saved] = await env.all(IdempotencyKey)
+    assert saved.created_id == payment.id
+
+
+async def test_only_key_insert_times_out(env: Env) -> None:
+    agent = await env.user(UserRole.agent)
+    schedule = await env.installment(await env.policy())
+    body = cash(schedule, "20")
+    await env.gate.close(PremiumSchedule, schedule.id)
+    first = env.start(env.call(agent, "POST", "/payments", body, key="payment1"))
+    await env.wait_for_waiters(1)
+    retry = env.start(env.call(agent, "POST", "/payments", body, key="payment1"))
+    await env.wait_for_waiters(2)
+    [busy] = await env.finish(retry)
+    assert codes([busy]) == [(409, "IDEMPOTENCY_IN_PROGRESS")]
+    assert not first.done()
+    await env.gate.open()
+    [created] = await env.finish(first)
+    assert created.status_code == 201
+
+
+async def test_payment_replay_after_response_failure(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = await env.user(UserRole.agent)
+    schedule = await env.installment(await env.policy())
+    body = cash(schedule, "20")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            payment_service, "get_payment_read", AsyncMock(side_effect=ForbiddenError("Lost"))
+        )
+        failed = await env.call(agent, "POST", "/payments", body, key="payment1")
+        assert failed.status_code == 403
+    [payment] = await env.all(Payment)
+    retry = await env.call(agent, "POST", "/payments", body, key="payment1")
+    assert retry.headers["Idempotency-Replayed"] == "true"
+    assert retry.json()["data"]["id"] == str(payment.id)
+    assert await env.collected(schedule.id) == Decimal("20")
+
+
+async def test_expired_keys_are_purged(env: Env) -> None:
+    agent = await env.user(UserRole.agent)
+    schedule = await env.installment(await env.policy())
+    for key in ("payment1", "payment2"):
+        response = await env.call(agent, "POST", "/payments", cash(schedule, "20"), key=key)
+        assert response.status_code == 201
+    async with env.sessions() as db:
+        old = await db.scalar(select(IdempotencyKey).filter_by(key="payment1"))
+        assert old is not None
+        old.created_at -= timedelta(days=8)
+        await db.commit()
+        await scheduler_service.cleanup_idempotency_keys(db)
+    [recent] = await env.all(IdempotencyKey)
+    assert recent.key == "payment2"
+    assert len(await env.all(Payment)) == 2
 
 
 @pytest.mark.parametrize(

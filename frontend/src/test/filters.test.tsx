@@ -1,11 +1,38 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { http } from "msw";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { expect, it, vi } from "vitest";
 import * as ui from "../components/ui";
 import { AuditPage } from "../features/audit/AuditPage";
 import { CustomersPage } from "../features/customers/CustomersPage";
-import { field, ok, page } from "./page";
+import { field, ok, page, testClient } from "./page";
 import { API, server } from "./server";
+
+it("returns to the last customer page when the only row on page two disappears", async () => {
+  let total = 11;
+  server.use(http.get(API + "/customers", ({ request }) => {
+    const current = Number(new URL(request.url).searchParams.get("page"));
+    return HttpResponse.json({
+      success: true, meta: { page: current, per_page: 10, total },
+      data: current === 1 || total > 10
+        ? [{ id: String(current), first_name: current === 1 ? "Example" : "New", risk_tier: "low" }]
+        : [],
+    });
+  }));
+  const client = testClient();
+  client.setDefaultOptions({ queries: { staleTime: 30_000, retry: false } });
+  const user = page(<CustomersPage />, "agent", "/", "/", client);
+  await screen.findByText("Page 1 of 2");
+  total = 10;
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Page 1 of 1")).toBeVisible();
+  expect(screen.getByText("Example")).toBeVisible();
+
+  total = 11;
+  await act(() => client.invalidateQueries({ queryKey: ["customers"] }));
+  await screen.findByText("Page 1 of 2");
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("New")).toBeVisible();
+});
 
 it.each([
   ["Search customers", CustomersPage, "/customers", "search", "No customers found."],

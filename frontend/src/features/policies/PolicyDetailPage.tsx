@@ -125,10 +125,11 @@ function PolicyDetail({ id, postPayment }: {
         description: endDesc || null,
         premium_impact: endImpact,
       });
+      return { description: endDesc, impact: endImpact };
     },
-    onSuccess: async () => {
-      setEndDesc("");
-      setEndImpact("0");
+    onSuccess: async (submitted) => {
+      setEndDesc((current) => current === submitted.description ? "" : current);
+      setEndImpact((current) => current === submitted.impact ? "0" : current);
       await invalidate();
     },
     onError: (err) => setError(getErrorMessage(err, "Endorsement failed.")),

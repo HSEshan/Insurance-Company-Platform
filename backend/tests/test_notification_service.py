@@ -41,6 +41,8 @@ def make_note(
         body=body,
         is_read=is_read,
         sent_via_email=sent,
+        email_requested_at=datetime.now(UTC),
+        email_attempts=0,
         created_at=BASE + timedelta(minutes=minutes),
         updated_at=BASE,
     )
@@ -61,6 +63,8 @@ async def test_emit_persists_and_flushes_without_committing() -> None:
         related_entity_type="claim",
         related_entity_id=rid,
     )
+    assert note.email_requested_at is not None
+    assert note.email_next_attempt_at > note.email_requested_at
     assert db.added_of(Notification) == [note]
     assert note.id is not None and note.user_id == uid
     assert note.related_entity_type == "claim" and note.related_entity_id == rid
@@ -200,8 +204,12 @@ class Mailer:
     def __init__(self, ok: bool = True) -> None:
         self.ok = ok
         self.sent: list[dict[str, str]] = []
+        self.ids: list[str] = []
 
-    async def send_email(self, *, to: str, subject: str, body: str) -> bool:
+    async def send_email(
+        self, *, to: str, subject: str, body: str, message_id: str
+    ) -> bool:
+        self.ids.append(message_id)
         self.sent.append({"to": to, "subject": subject, "body": body})
         return self.ok
 
@@ -219,7 +227,7 @@ async def test_deliver_sends_once_and_marks_sent(mailer: Mailer) -> None:
     db = MemoryDB(user, note)
     assert await notification_service.deliver_email(db, note.id) is True
     assert mailer.sent == [{"to": user.email, "subject": "Claim paid", "body": "We paid $10."}]
-    assert note.sent_via_email is True and db.commits == 1
+    assert note.sent_via_email is True and db.commits == 2
     # Idempotent: a retried task does not send again.
     assert await notification_service.deliver_email(db, note.id) is True
     assert len(mailer.sent) == 1
@@ -246,4 +254,45 @@ async def test_failed_send_is_not_marked_sent(mailer: Mailer) -> None:
     note = make_note(user.id)
     db = MemoryDB(user, note)
     assert await notification_service.deliver_email(db, note.id) is False
-    assert note.sent_via_email is False and db.commits == 0
+    assert note.sent_via_email is False and db.commits == 1
+    assert note.email_attempts == 1
+    assert not await notification_service.deliver_email(db, note.id)
+    assert len(mailer.sent) == 1
+    note.email_next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
+    mailer.ok = True
+    assert await notification_service.deliver_email(db, note.id)
+    assert mailer.ids == [f"<notification-{note.id}@insureco.com>"] * 2
+
+
+async def test_disabled_email(monkeypatch: pytest.MonkeyPatch, mailer: Mailer) -> None:
+    monkeypatch.setattr(email_service.settings, "EMAIL_NOTIFICATIONS_ENABLED", False)
+    user = make_user(UserRole.customer)
+    note = make_note(user.id)
+    db = MemoryDB(user, note)
+    new = await notification_service.emit(
+        db, user_id=user.id, notification_type=NotificationType.general, title="T", body="B"
+    )
+    assert new.email_requested_at is None
+    assert not await notification_service.deliver_email(db, note.id)
+    assert await notification_service.sweep_emails(db) == 0
+    assert note.email_attempts == 0 and not mailer.sent
+
+
+async def test_task_queued_by_the_previous_version_is_still_delivered(mailer: Mailer) -> None:
+    user = make_user(UserRole.customer)
+    note = make_note(user.id)
+    note.email_requested_at = None
+    assert await notification_service.deliver_email(MemoryDB(user, note), note.id)
+    assert len(mailer.sent) == 1
+
+
+async def test_skip_stale_and_exhausted(mailer: Mailer) -> None:
+    user = make_user(UserRole.customer)
+    note = make_note(user.id)
+    db = MemoryDB(user, note)
+    note.email_requested_at = datetime.now(UTC) - timedelta(days=1)
+    assert not await notification_service.deliver_email(db, note.id)
+    note.email_requested_at = datetime.now(UTC)
+    note.email_attempts = 5
+    assert not await notification_service.deliver_email(db, note.id)
+    assert db.commits == 0 and not mailer.sent

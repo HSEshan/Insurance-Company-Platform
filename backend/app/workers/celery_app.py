@@ -31,6 +31,11 @@ celery_app.conf.update(
     broker_connection_timeout=2,
     broker_transport_options={"socket_connect_timeout": 2},
     beat_schedule={
+        "sweep-notification-emails": {
+            "task": "app.workers.tasks.sweep_notification_emails",
+            "schedule": 180.0,
+            "options": {"expires": 170},
+        },
         # Specs §9 — times are UTC; fine for a local portfolio demo.
         "check-overdue-premiums": {
             "task": "app.workers.tasks.check_overdue_premiums",

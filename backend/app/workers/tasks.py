@@ -87,6 +87,13 @@ def cleanup_storage() -> dict[str, int]:
     }
 
 
+@celery_app.task(name="app.workers.tasks.sweep_notification_emails")
+def sweep_notification_emails() -> int:
+    from app.services import notification_service
+
+    return int(_run(lambda: _with_session(notification_service.sweep_emails)))
+
+
 async def _send_notification_email(notification_id: str) -> bool:
     from app.services import notification_service
 

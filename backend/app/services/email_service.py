@@ -16,7 +16,9 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
-async def send_email(*, to: str, subject: str, body: str) -> bool:
+async def send_email(
+    *, to: str, subject: str, body: str, message_id: str | None = None
+) -> bool:
     """Send a plain-text email. Returns False (and logs) on failure."""
     if not settings.EMAIL_NOTIFICATIONS_ENABLED:
         logger.info("Email notifications disabled; skipping send to %s", to)
@@ -35,6 +37,8 @@ async def send_email(*, to: str, subject: str, body: str) -> bool:
             logger.error("Failed to send email: expected one recipient")
             return False
         message["Subject"] = subject
+        if message_id:
+            message["Message-ID"] = message_id
         message.set_content(body)
         await aiosmtplib.send(
             message,

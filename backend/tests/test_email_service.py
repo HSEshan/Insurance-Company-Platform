@@ -43,11 +43,15 @@ async def test_send_email_builds_the_message_and_sends_plaintext_smtp(
     monkeypatch.setattr(email_service.aiosmtplib, "send", _send)
 
     ok = await email_service.send_email(
-        to="dana@example.com", subject="Policy bound", body="Your policy is active — café."
+        to="dana@example.com",
+        subject="Policy bound",
+        message_id="<notice@example.com>",
+        body="Your policy is active — café."
     )
 
     assert ok is True
     [(message, kwargs)] = sent
+    assert message["Message-ID"] == "<notice@example.com>"
     assert message["From"] == "InsureCo <noreply@insureco.com>"
     assert message["To"] == "dana@example.com"
     assert message["Subject"] == "Policy bound"

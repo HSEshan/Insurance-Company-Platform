@@ -299,6 +299,7 @@ async def test_agent_dashboard_counts_and_activity() -> None:
     # The expiring window runs from today to today + 30 days.
     expiring_sql = db.statements[3]
     assert "expiration_date >=" in expiring_sql and "expiration_date <=" in expiring_sql
+    assert "audit_logs.created_at DESC, audit_logs.id DESC" in db.statements[-1]
     assert "LIMIT" in db.statements[-1]
 
 
@@ -330,6 +331,7 @@ async def test_adjuster_sees_only_their_queue_and_personal_average() -> None:
     assert dash.avg_days_to_resolution_team == 4.0
     assert dash.claims_closed_this_month == 3
     queue_sql, personal_sql, team_sql, closed_sql = db.statements
+    assert "END DESC, claims.id" in queue_sql
     assert "claims.adjuster_id =" in queue_sql
     assert "claims.adjuster_id =" in personal_sql
     assert "claims.adjuster_id =" not in team_sql
@@ -419,6 +421,7 @@ async def test_customer_dashboard_cards() -> None:
     assert dash.open_claims[0].claim_number == "CLM-9"
     assert dash.recent_payments[0].status == "completed"
     assert dash.recent_payments[0].payment_type == "premium"
+    assert "payments.created_at DESC, payments.id DESC" in db.statements[-2]
     assert dash.unread_notifications == 4
 
 
@@ -494,6 +497,7 @@ async def test_export_claims_summary_csv_rows_and_filters() -> None:
     ]
     assert data[2][0] == "'-1+1"
     (sql,) = db.statements
+    assert "claims.created_at DESC, claims.id DESC" in sql
     assert "claims.reported_date >=" in sql
     assert "claims.reported_date <=" in sql
     assert "claims.status =" in sql
@@ -524,6 +528,7 @@ async def test_export_billing_summary_csv() -> None:
         ]
     )
     data = _parse(await rs.export_billing_summary_csv(db, today=TODAY))  # type: ignore[arg-type]
+    assert "premium_schedules.due_date ASC, premium_schedules.id" in db.statements[0]
     assert data == [
         [
             "policy_number",
@@ -541,6 +546,7 @@ async def test_export_agent_production_csv() -> None:
     agent_id = uuid.uuid4()
     db = ScriptedDB(execute=[[(agent_id, "=Ann", "Lee", 3, Decimal("1234.5"))]])
     data = _parse(await rs.export_agent_production_csv(db))  # type: ignore[arg-type]
+    assert "count(policies.id) DESC, users.id" in db.statements[0]
     assert data[1] == [str(agent_id), "'=Ann Lee", "3", "1234.50"]
     assert "LIMIT" in db.statements[0]
 
@@ -558,6 +564,7 @@ async def test_customer_policy_history_without_an_agent() -> None:
     )
     db = ScriptedDB(execute=[[row]])
     data = _parse(await rs.export_customer_policy_history_csv(db, uuid.uuid4()))  # type: ignore[arg-type]
+    assert "policies.effective_date DESC, policies.id DESC" in db.statements[0]
     assert data[1] == [
         "LIFE-2026-000001",
         "life",

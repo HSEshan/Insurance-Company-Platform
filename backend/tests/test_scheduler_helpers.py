@@ -43,3 +43,13 @@ def test_celery_urls_use_separate_redis_databases() -> None:
     assert settings.celery_broker_url.endswith("/1")
     assert settings.celery_result_backend.endswith("/2")
     assert settings.celery_broker_url != str(settings.REDIS_URL)
+
+
+def test_overdue_sweep_stays_clear_of_the_nightly_restart() -> None:
+    from app.workers.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule["check-overdue-premiums"]["schedule"]
+    minutes = {hour * 60 + minute for hour in schedule.hour for minute in schedule.minute}
+
+    # The server restarts at 09:00 UTC; allow it a quarter of an hour.
+    assert all(abs(minute - 9 * 60) >= 15 for minute in minutes)

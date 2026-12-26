@@ -267,6 +267,7 @@ async def test_home_coverages_are_flattened_in_print_order() -> None:
         id=uuid.uuid4(),
         policy_id=policy.id,
         property_address_line1="12 Elm St",
+        property_address_line2="Unit B",
         city="Akron",
         state="OH",
         zip="44308",
@@ -281,7 +282,7 @@ async def test_home_coverages_are_flattened_in_print_order() -> None:
     rows = await pdf_service._coverages_for(MemoryDB(home), policy)
 
     assert rows == [
-        ("Insured property", "12 Elm St, Akron, OH, 44308"),
+        ("Insured property", "12 Elm St, Unit B, Akron, OH, 44308"),
         ("Construction", "Masonry"),
         ("Dwelling coverage", "$350,000.00"),
         ("Personal property", "$175,000.00"),

@@ -76,3 +76,14 @@ it("does not report an empty list while the first request is paused offline", as
     onlineManager.setOnline(true);
   }
 });
+
+it("reports a failed mark as read and clears the error on retry", async () => {
+  const { user } = setup(1);
+  server.use(http.post(endpoint + "/new/read", () => new Response(null, { status: 503 }), { once: true }));
+  await user.click(button("Notifications"));
+  await user.click(await screen.findByRole("button", { name: /Claim update/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/could not mark as read/i);
+  await user.click(button(/Claim update/));
+  await waitFor(() => expect(button("Notifications")).toHaveTextContent(/^$/));
+  expect(screen.queryByRole("alert")).toBeNull();
+});

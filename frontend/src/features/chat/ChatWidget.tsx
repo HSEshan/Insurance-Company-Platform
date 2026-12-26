@@ -117,6 +117,7 @@ function ChatPanel({ context }: ChatWidgetProps) {
 
     setError(null);
     setBusy(true);
+    const previousIds = new Set(sessionRef.current?.messages.map((m) => m.id));
     setDraft("");
     try {
       const current = await ensureSession();
@@ -150,8 +151,9 @@ function ChatPanel({ context }: ChatWidgetProps) {
           );
           const server = res.data.data!;
           setSession(server);
-          delivered =
-            server.messages.filter((m) => m.role === "user").at(-1)?.body === text;
+          delivered = server.messages.some(
+            (m) => m.role === "user" && !previousIds.has(m.id) && m.body === text,
+          );
         } catch {
           // Drop the optimistic copy: the text goes back in the box below.
           setSession((prev) =>

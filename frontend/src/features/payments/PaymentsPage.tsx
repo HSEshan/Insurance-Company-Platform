@@ -30,7 +30,7 @@ export function PaymentsPage() {
   const [status, setStatus] = useState<PaymentStatus | "">("");
   const [error, setError] = useState<string | null>(null);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, isPlaceholderData } = useQuery({
     queryKey: ["payments", { page, type, status }],
     placeholderData: keepPreviousData,
     queryFn: async () => {
@@ -51,6 +51,8 @@ export function PaymentsPage() {
 
   const total = data?.meta?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+  // Rows can leave a filter, taking the last page along.
+  if (data?.meta && !isPlaceholderData && page > totalPages) setPage(totalPages);
 
   return (
     <div className="space-y-6">

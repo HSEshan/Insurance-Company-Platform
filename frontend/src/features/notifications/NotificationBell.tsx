@@ -37,8 +37,8 @@ export function NotificationBell() {
     mutationFn: async (id: string) => {
       await api.post(`/notifications/${id}/read`);
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["notifications"] });
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["notifications"] });
       // The customer dashboard shows the unread count too.
       qc.invalidateQueries({ queryKey: ["reports", "customer"] });
     },
@@ -117,11 +117,13 @@ export function NotificationBell() {
               <li key={n.id} className="border-b border-slate-50 last:border-0">
                 <button
                   type="button"
+                  aria-disabled={!n.is_read && markRead.isPending && markRead.variables === n.id}
                   className={`w-full px-3 py-2.5 text-left hover:bg-slate-50 ${
                     n.is_read ? "" : "bg-indigo-50/40"
                   }`}
                   onClick={() => {
-                    if (!n.is_read) markRead.mutate(n.id);
+                    const marking = markRead.isPending && markRead.variables === n.id;
+                    if (!n.is_read && !marking) markRead.mutate(n.id);
                   }}
                 >
                   <p className="text-sm font-medium text-slate-800">
@@ -134,6 +136,11 @@ export function NotificationBell() {
                     {new Date(n.created_at).toLocaleString()}
                   </p>
                 </button>
+                {markRead.isError && markRead.variables === n.id && !n.is_read && (
+                  <p role="alert" className="px-3 pb-2 text-sm text-red-600">
+                    Could not mark as read. Try again.
+                  </p>
+                )}
               </li>
             ))}
           </ul>

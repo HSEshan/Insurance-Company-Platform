@@ -47,3 +47,13 @@ it("moves focus into the chat and back to its button", async () => {
   await user.click(button("Close chat"));
   expect(button("Open chat")).toHaveFocus();
 });
+
+it("restores a failed repeat even when an older message has the same text", async () => {
+  const previous = session([{ id: "1", role: "user", body: "Hello" }]);
+  server.use(
+    http.post(`${API}/chat/sessions`, () => ok(previous)),
+    http.get(`${API}/chat/sessions/s`, () => ok(previous)),
+  );
+  await send("Hello");
+  await waitFor(() => expect(field("Message")).toHaveValue("Hello"));
+});

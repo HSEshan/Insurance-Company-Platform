@@ -365,7 +365,7 @@ async def _top_agents(db: AsyncSession, *, limit: int = 5) -> list[AgentProducti
             .join(Policy, Policy.agent_id == User.id)
             .where(User.role == UserRole.agent)
             .group_by(User.id, User.first_name, User.last_name)
-            .order_by(func.count(Policy.id).desc())
+            .order_by(func.count(Policy.id).desc(), User.id)
             .limit(limit)
         )
     ).all()
@@ -480,7 +480,7 @@ async def agent_dashboard(
                     AuditLog.entity_id.in_(policy_ids),
                 )
             )
-            .order_by(AuditLog.created_at.desc())
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
             .limit(20)
         )
     ).scalars().all()
@@ -549,6 +549,7 @@ async def adjuster_dashboard(
                 (Claim.estimated_damage.is_(None), 0),
                 else_=Claim.estimated_damage,
             ).desc(),
+            Claim.id,
         )
     )
     if actor.role == UserRole.adjuster:
@@ -704,7 +705,7 @@ async def customer_dashboard(
         await db.scalars(
             select(Payment)
             .where(Payment.customer_id == customer.id)
-            .order_by(Payment.created_at.desc())
+            .order_by(Payment.created_at.desc(), Payment.id.desc())
             .limit(5)
         )
     ).all()
@@ -851,7 +852,7 @@ async def export_claims_summary_csv(
             Policy.policy_type,
         )
         .join(Policy, Policy.id == Claim.policy_id)
-        .order_by(Claim.created_at.desc())
+        .order_by(Claim.created_at.desc(), Claim.id.desc())
     )
     if date_from is not None:
         stmt = stmt.where(Claim.reported_date >= date_from)
@@ -916,7 +917,7 @@ async def export_billing_summary_csv(
                 PremiumSchedule.due_date >= this_month,
                 PremiumSchedule.due_date < next_month,
             )
-            .order_by(PremiumSchedule.due_date.asc())
+            .order_by(PremiumSchedule.due_date.asc(), PremiumSchedule.id)
             .limit(10_000)
         )
     ).all()
@@ -986,7 +987,7 @@ async def export_customer_policy_history_csv(
         )
         .outerjoin(User, User.id == Policy.agent_id)
         .where(Policy.customer_id == customer_id)
-        .order_by(Policy.effective_date.desc())
+        .order_by(Policy.effective_date.desc(), Policy.id.desc())
         .execution_options(yield_per=500)
     )
     buffer = io.StringIO()

@@ -37,9 +37,11 @@ celery_app.conf.update(
             "options": {"expires": 170},
         },
         # Specs §9 — times are UTC; fine for a local portfolio demo.
+        # The server restarts every night at 09:00 UTC. A sweep cut off by it is not
+        # retried until the next day, so this one runs well after the restart.
         "check-overdue-premiums": {
             "task": "app.workers.tasks.check_overdue_premiums",
-            "schedule": crontab(hour=9, minute=0),
+            "schedule": crontab(hour=9, minute=30),
         },
         "cleanup-storage": {
             "task": "app.workers.tasks.cleanup_storage",

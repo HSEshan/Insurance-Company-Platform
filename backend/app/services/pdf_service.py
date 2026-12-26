@@ -112,7 +112,13 @@ async def _coverages_for(db: AsyncSession, policy: Policy) -> list[tuple[str, st
             return []
         address = ", ".join(
             part
-            for part in [home.property_address_line1, home.city, home.state, home.zip]
+            for part in [
+                home.property_address_line1,
+                home.property_address_line2,
+                home.city,
+                home.state,
+                home.zip,
+            ]
             if part
         )
         return [

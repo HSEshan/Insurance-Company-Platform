@@ -189,8 +189,9 @@ test("a rejected claim can be disputed and overturned", async ({ browser }) => {
 
   const manager = await as(browser, "manager");
   await manager.goto(claim);
-  manager.once("dialog", (d) => void d.accept("150.00"));
   await manager.getByRole("button", { name: /Overturn/ }).click();
+  await manager.getByLabel("Approved amount").fill("150.00");
+  await manager.getByRole("button", { name: "Confirm" }).click();
   await expect(row(manager, "Approved")).toHaveText("$150.00");
 });
 

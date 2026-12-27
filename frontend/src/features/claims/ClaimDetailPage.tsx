@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getErrorMessage } from "../../lib/api";
@@ -98,6 +98,10 @@ function ClaimDetail({ id }: { id: string | undefined }) {
   const [adjusterId, setAdjusterId] = useState("");
   const [disputeReason, setDisputeReason] = useState("");
 
+  const [overturnAmount, setOverturnAmount] = useState<string | null>(null);
+  const returnFocus = useRef(false);
+  const editing = overturnAmount !== null;
+
   const isCustomer = role === "customer";
   const isAdjusterUp =
     role === "adjuster" || role === "manager" || role === "super_admin";
@@ -150,6 +154,14 @@ function ClaimDetail({ id }: { id: string | undefined }) {
     onError: (err) => setError(getErrorMessage(err, "Action failed.")),
   });
 
+  useEffect(() => {
+    if (editing && !run.isPending) document.getElementById("overturn")?.focus();
+    if (!editing && returnFocus.current) {
+      document.getElementById("open-overturn")?.focus();
+      returnFocus.current = false;
+    }
+  }, [editing, run.isPending]);
+
   if (isLoading) return <p className="text-slate-500">Loading claim…</p>;
   // A failed refresh keeps what is loaded, and anything typed below it.
   if (!claim)
@@ -181,7 +193,7 @@ function ClaimDetail({ id }: { id: string | undefined }) {
         </div>
       </div>
 
-      {error && <Alert reveal message={error} />}
+      {error && !editing && <Alert reveal message={error} />}
       {isError && (
         <Alert message="Could not refresh this claim. It may be out of date." />
       )}
@@ -396,7 +408,8 @@ function ClaimDetail({ id }: { id: string | undefined }) {
         <Card className="flex flex-wrap gap-2">
           <Button
             variant="danger"
-            loading={run.isPending}
+            disabled={editing}
+            loading={run.isPending && !editing}
             onClick={() =>
               run.mutate({
                 path: "/resolve-dispute",
@@ -407,18 +420,62 @@ function ClaimDetail({ id }: { id: string | undefined }) {
             Uphold rejection
           </Button>
           <Button
-            loading={run.isPending}
+            id="open-overturn"
+            aria-expanded={editing}
             onClick={() => {
-              const amt = window.prompt("Approved amount?");
-              if (amt)
-                run.mutate({
-                  path: "/resolve-dispute",
-                  body: { uphold_rejection: false, approved_amount: amt },
-                });
+              setError(null);
+              setOverturnAmount("");
             }}
+            disabled={run.isPending || editing}
           >
             Overturn → approve
           </Button>
+          {editing && (
+            <form
+              className="w-full space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (run.isPending) return;
+                if (!overturnAmount) {
+                  setError("Enter an approved amount.");
+                  document.getElementById("overturn")?.focus();
+                  return;
+                }
+                run.mutate({
+                  path: "/resolve-dispute",
+                  body: { uphold_rejection: false, approved_amount: overturnAmount },
+                }, { onSuccess: () => setOverturnAmount(null) });
+              }}
+            >
+              <Field label="Approved amount" htmlFor="overturn" error={error ?? undefined}>
+                <Input
+                  id="overturn"
+                  inputMode="decimal"
+                  disabled={run.isPending}
+                  value={overturnAmount}
+                  onChange={(event) => {
+                    setError(null);
+                    setOverturnAmount(event.target.value);
+                  }}
+                />
+              </Field>
+              <div className="flex gap-2">
+                <Button type="submit" loading={run.isPending}>Confirm</Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={run.isPending}
+                  onClick={() => {
+                    setError(null);
+                    setOverturnAmount(null);
+                    returnFocus.current = true;
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
         </Card>
       )}
 

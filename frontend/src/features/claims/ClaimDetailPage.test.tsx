@@ -130,3 +130,33 @@ describe("ClaimDetailPage", () => {
     expect(screen.queryByRole("button", { name: "Assign" })).toBeNull();
   });
 });
+
+it("validates overturns, preserves refused amounts and returns focus on cancel", async () => {
+  const bodies: unknown[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  server.use(http.post(endpoint + "/resolve-dispute", async ({ request }) => {
+    bodies.push(await request.json());
+    await pending;
+    return failure();
+  }));
+  const user = await openClaim("disputed", "manager");
+  await user.click(button("Overturn → approve"));
+  const amount = field("Approved amount");
+  expect(amount).toHaveFocus();
+  await user.click(button("Confirm"));
+  expect(amount).toHaveAccessibleDescription("Enter an approved amount.");
+  expect(bodies).toEqual([]);
+  await user.type(amount, "150.00{Enter}");
+  await waitFor(() => expect(bodies).toEqual([{ uphold_rejection: false, approved_amount: "150.00" }]));
+  expect(amount).toBeDisabled();
+  expect(button("Confirm")).toBeDisabled();
+  expect(button("Cancel")).toBeDisabled();
+  release();
+  await screen.findByText("Request refused");
+  expect(amount).toHaveValue("150.00");
+  await user.click(button("Cancel"));
+  expect(button("Overturn → approve")).toHaveFocus();
+  await user.click(button("Overturn → approve"));
+  expect(field("Approved amount")).toHaveValue("");
+});

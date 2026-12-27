@@ -31,3 +31,22 @@ it("filters and exports whole local days", async () => {
   expect(await screen.findByText("Request refused")).toBeVisible();
   expect(exported).toEqual(day);
 });
+
+it("expands the returned before and after values by keyboard", async () => {
+  server.use(http.get(API + "/audit", () => ok([{
+    id: "1", entity_id: "abc", action: "claim.update",
+    old_value: { status: "submitted", note: "[REDACTED]" },
+    new_value: { status: "assigned", nested: { note: "end of long change" } },
+  }])));
+  const user = page(<AuditPage />, "manager");
+  expect(await screen.findByText("submitted → assigned")).toBeVisible();
+  const toggle = button("Show full change");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  toggle.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText(/REDACTED/)).toBeVisible();
+  expect(screen.getByText(/end of long change/)).toBeVisible();
+  await user.keyboard(" ");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(/end of long change/)).toBeNull();
+});

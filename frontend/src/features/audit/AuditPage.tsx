@@ -84,8 +84,8 @@ export function AuditPage() {
             {row.entity_id.slice(0, 8)}…
           </div>
         </td>
-        <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-600">
-          {summarizeChange(row)}
+        <td className="max-w-xs px-4 py-3 font-mono text-xs text-slate-600">
+          <Change row={row} />
         </td>
         <td className="whitespace-nowrap px-4 py-3 text-slate-500">
           {row.ip_address || "—"}
@@ -268,4 +268,31 @@ function summarizeChange(row: AuditLog): string {
     parts.push(keys.map((k) => `${k}=${String(row.new_value![k])}`).join(", "));
   }
   return parts.join(" ") || "—";
+}
+
+function Change({ row }: { row: AuditLog }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <>
+      <div className="truncate">{summarizeChange(row)}</div>
+      {(row.old_value != null || row.new_value != null) && (
+        <button
+          type="button"
+          className="font-sans text-indigo-700 hover:underline"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Hide full change" : "Show full change"}
+        </button>
+      )}
+      {expanded && (
+        <dl className="mt-2 whitespace-pre-wrap wrap-anywhere">
+          <dt className="font-semibold">Before</dt>
+          <dd>{JSON.stringify(row.old_value ?? null, null, 2)}</dd>
+          <dt className="mt-2 font-semibold">After</dt>
+          <dd>{JSON.stringify(row.new_value ?? null, null, 2)}</dd>
+        </dl>
+      )}
+    </>
+  );
 }

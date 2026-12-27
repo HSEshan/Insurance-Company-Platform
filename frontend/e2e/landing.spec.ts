@@ -16,10 +16,10 @@ test.describe("landing", () => {
     await page.goto("/");
     await expect(
       page.getByRole("heading", {
-        name: /full-stack insurance management platform/i,
+        name: /insurance back office, from first quote to paid claim/i,
       }),
     ).toBeVisible();
-    await expect(page.getByText(/one-click demo logins/i)).toBeVisible();
+    await expect(page.getByRole("heading", { name: /follow one policy through four roles/i })).toBeVisible();
     await expect(
       page.getByRole("button", { name: /enter as customer/i }),
     ).toBeVisible();

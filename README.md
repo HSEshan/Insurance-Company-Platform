@@ -1,77 +1,86 @@
-# Insurance Management Platform
+# InsureCo: Insurance Management Platform
 
-Full-stack insurance back-office app for quoting, underwriting, policies, claims,
-billing, documents, and compliance.
+[![CI](https://github.com/HSEshan/Insurance-Company-Platform/actions/workflows/ci.yml/badge.svg)](https://github.com/HSEshan/Insurance-Company-Platform/actions/workflows/ci.yml)
 
-**Live demo:** https://insurance.eshanhs.dev/
+The back office of a made-up insurer, from first quote to paid claim. Agents price and sell
+policies, managers approve them, customers file claims, adjusters decide them, and every role
+sees only what it should.
 
-**Core tech:** FastAPI · React · PostgreSQL · Redis · MinIO · Docker
+**[Try the live demo](https://insurance.eshanhs.dev/)**: one click signs you in as a customer, agent, adjuster or manager.
 
-**Tests:** Backend[pytest] **108/108** · Frontend[Playwright E2E] **9/9**
+[![Landing page with an itemized quote](.github/images/landing.png)](https://insurance.eshanhs.dev/)
 
----
+This is a portfolio project. No insurance is sold and no money moves.
 
-## Overview
+## What it does
 
-InsureCo is a working insurance management platform used to practice and present
-common carrier workflows: rate → quote → bind, endorsements, claims adjudication,
-premium schedules, document handling, audit logging, and role-based access.
-
-It is designed to be easy to run locally with Docker Compose and seeded demo
-accounts for each role (customer, agent, adjuster, manager, super admin).
-
-## Features
-
-| Area | What you can try |
+| Area | In the app |
 |---|---|
-| Auth & RBAC | Customer self-register; staff created by Super Admin; JWT + refresh |
-| Quotes & rating | Auto / home / life quotes with itemized premium factors |
-| Policies | Bind, endorse, cancel, reinstate; schedules and documents |
-| Claims | Submit → investigate → approve/reject → payout; fraud scoring |
-| Billing | Premium installments, payments, overdue / lapse jobs |
-| Documents | MinIO uploads + generated PDFs (policy / decision letters) |
-| Notifications | In-app bell + email via MailHog locally |
-| Reporting & audit | Manager KPIs, CSV exports, queryable audit log |
-| Staff admin | Invite, role changes, deactivate with reassignment guards |
-| Live chat | FAQ assistant + simulated handoff (landing + customer dashboard) |
+| **Quotes** | Auto, home and life. Every price lists its base premium and each factor applied; bad risks are declined with a reason |
+| **Policies** | Review, bind, endorse, cancel and reinstate, each with a payment schedule and a declaration page as PDF |
+| **Claims** | File, assign, investigate, ask for information, approve or reject, dispute, pay out, close. New claims get a fraud score that only staff can see |
+| **Billing** | Installments, recorded and voided payments, receipts, overdue notices, and lapse after 30 unpaid days |
+| **Reports and audit** | Manager dashboards, CSV exports, and an audit log with the full before and after of a change |
+| **Staff** | Invite, change roles, and deactivate, with open work handed over to someone else |
+| **Accounts** | Sign-up, password reset, email and phone verification, two-factor sign-in with recovery codes |
+| **Chat** | A scripted FAQ assistant with a simulated handoff to a person. No AI model behind it |
 
-## Tech stack
+![Claims in every stage, as a manager sees them](.github/images/claims.png)
 
-| Layer | Choices |
+## How it works
+
+```mermaid
+flowchart LR
+  B[Browser<br>React SPA] --> N[Nginx]
+  N --> A[FastAPI]
+  A --> P[(PostgreSQL)]
+  A --> R[(Redis)]
+  A --> M[(MinIO files)]
+  A -- tasks --> R
+  S[Celery beat] -- schedule --> R
+  R --> W[Celery worker]
+  W --> P
+  W --> M
+  W --> E[Email]
+  B -- presigned upload and download --> M
+```
+
+Some decisions worth a look:
+
+- **Prices are explainable.** The [rating engine](backend/app/services/rating/engine.py) is a pure function: the same input gives the same price, with every factor named.
+- **A double click counts once.** Creating a quote, payment or claim carries a key that is stored in the same transaction, so a retry returns the first result ([`idempotency.py`](backend/app/api/idempotency.py)).
+- **Simultaneous requests are tested.** Payments, binding and claim decisions lock the rows they change, and tests race them against a real Postgres ([`test_concurrency_postgres.py`](backend/tests/test_concurrency_postgres.py)).
+- **Emails survive a crash.** Notifications are saved with the change that caused them, and a sweep sends whatever is still unsent.
+- **Files skip the API.** The browser uploads straight to storage with a short-lived signed URL; the server then checks what arrived.
+- **Sign-in is guarded.** Role checks on every route, account lockout, rate limits, sessions that can be revoked, and encrypted Social Security numbers.
+
+## Tech
+
+| Layer | Used |
 |---|---|
-| API | FastAPI, async SQLAlchemy 2.0, Alembic, Pydantic |
-| Auth / security | PyJWT, bcrypt, Fernet PII encryption, RBAC deps |
-| Data | PostgreSQL 16, Redis |
-| Jobs | Celery worker + beat |
-| Files | MinIO (S3-compatible) |
+| API | Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic |
+| Data and jobs | PostgreSQL 16, Redis 7, Celery, MinIO (S3-compatible) |
 | Frontend | React 19, TypeScript, Vite, Tailwind 4, TanStack Query, Zustand |
-| Quality | Ruff, pytest, `tsc`, Playwright |
-| Ops | Docker Compose, GitHub Actions CI, Nginx (SPA + reverse-proxy example) |
+| Tests | pytest, Vitest, Playwright, Ruff, mypy, ESLint |
+| Running it | Docker Compose, GitHub Actions, Nginx on a single small server |
 
-## Project structure
+## Run it locally
 
-```
-backend/          FastAPI app (models → schemas → services → api)
-frontend/         React SPA (+ Playwright e2e/)
-deploy/nginx/     Production reverse-proxy example
-docker-compose.yml
-```
-
-## Quick start
+You need Docker.
 
 ```bash
 docker compose up --build -d
 docker compose exec backend python -m scripts.seed
 ```
 
-| Service | URL |
+| Service | Address |
 |---|---|
 | App | http://localhost:5173 |
 | API docs | http://localhost:8000/api/docs |
-| MailHog | http://localhost:8025 |
-| MinIO console | http://localhost:9001 (`minioadmin` / `minioadmin`) |
+| Mail (MailHog) | http://localhost:8025 |
+| File storage (MinIO) | http://localhost:9001, `minioadmin` / `minioadmin` |
 
-### Demo accounts (after seed)
+The seed creates these accounts, **for local use**. Change or remove them before you put your own copy online.
 
 | Role | Email | Password |
 |---|---|---|
@@ -81,18 +90,20 @@ docker compose exec backend python -m scripts.seed
 | Adjuster | adjuster@insureco.com | Adjuster123! |
 | Customer | customer@insureco.com | Customer123! |
 
-The landing page also offers one-click demo logins when `DEMO_MODE_ENABLED=true`.
+The live demo has the last four. Staff administration needs a Super Admin, so try that one locally.
 
-### Local (without Compose for app code)
+<details>
+<summary>Run the API and frontend without Docker</summary>
 
-Backend needs Postgres + Redis (Compose or your own). Then:
+Postgres, Redis and MinIO still have to run somewhere, for example with
+`docker compose up -d postgres redis minio mailhog`.
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-copy .env.example .env
+cp .env.example .env
 alembic upgrade head
 python -m scripts.seed
 uvicorn app.main:app --reload
@@ -104,25 +115,39 @@ npm install
 npm run dev
 ```
 
-## Testing
+</details>
+
+## Tests
+
+More than 1,600: about 1,460 for the API, 180 for the frontend, and 26 in a real browser that walk
+through sign-up, quoting, binding, payments and a claim from filing to closing. CI runs them on every push to `main`.
 
 ```bash
-# Backend
-cd backend
-.venv\Scripts\ruff.exe check app scripts alembic tests   # Windows
-.venv\Scripts\python.exe -m pytest -q
+# API, from backend/
+ruff check app scripts alembic tests
+mypy app
+pytest -q
 
-# Frontend
-cd frontend
+# Frontend, from frontend/
 npm run typecheck
-npm run build
+npm run lint
+npm test
 
-# Playwright (stack must be up + seeded)
-cd frontend
-npx playwright install chromium   # first time
+# Browser, from frontend/, with the seeded stack running
+npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright covers landing, auth (form + demo login), customer policies/claims
-navigation, staff customers/quotes/reports/audit, and the chat launcher — smoke
-paths against the running demo, not every workflow edge case.
+The migration and concurrency tests need a Postgres they may create databases on. Set
+`TEST_POSTGRES_URL` to run them; without it they are skipped.
+
+## Project layout
+
+```
+backend/app/        models, schemas, services (business rules), api, workers
+backend/alembic/    database migrations
+backend/scripts/    demo data
+frontend/src/       features/ (one folder per area), shared components, stores
+frontend/e2e/       browser tests
+deploy/             server setup and Nginx examples
+```

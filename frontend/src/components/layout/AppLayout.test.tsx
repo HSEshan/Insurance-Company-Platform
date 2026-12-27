@@ -20,6 +20,6 @@ it("opens and closes the small-screen menu", async () => {
 it("has one tab stop per link on the landing page", () => {
   server.use(http.get(`${API}/public/config`, () => ok({ chat_widget_enabled: false })));
   page(<LandingPage />);
-  expect(screen.getAllByRole("link", { name: "Register" })).toHaveLength(2);
+  expect(screen.getAllByRole("link", { name: /Register|Create an account/ })).toHaveLength(2);
   for (const link of screen.getAllByRole("link")) expect(link.querySelector("button")).toBeNull();
 });

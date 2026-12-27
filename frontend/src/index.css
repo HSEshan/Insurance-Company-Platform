@@ -1,7 +1,102 @@
 @import "tailwindcss";
 
+/*
+ * Themes. Pages use the ordinary slate/indigo/... classes; the dark theme gives those
+ * names other values, so a page needs no `dark:` classes. Where one name has two jobs
+ * (white as a surface and as button text, indigo-600 as a button and as a link), the
+ * background or text use gets a name of its own below.
+ */
+@theme static {
+  --background-color-white: #fff;
+  /* Always dark: sidebar and landing hero, with their text. */
+  --background-color-slate-800: var(--color-slate-800);
+  --background-color-slate-900: var(--color-slate-900);
+  --text-color-slate-100: oklch(96.8% 0.007 247.896);
+  --text-color-slate-200: oklch(92.9% 0.013 255.508);
+  --text-color-slate-300: oklch(86.9% 0.022 252.894);
+
+  --border-color-indigo-200: var(--color-indigo-200);
+  --border-color-red-200: var(--color-red-200);
+  --border-color-amber-200: var(--color-amber-200);
+  --border-color-emerald-200: var(--color-emerald-200);
+
+  --text-color-indigo-600: var(--color-indigo-600);
+  --text-color-indigo-700: var(--color-indigo-700);
+  --text-color-indigo-800: var(--color-indigo-800);
+  --text-color-red-600: var(--color-red-600);
+  --text-color-red-700: var(--color-red-700);
+  --text-color-amber-700: var(--color-amber-700);
+  --text-color-amber-800: var(--color-amber-800);
+  --text-color-amber-900: var(--color-amber-900);
+  --text-color-amber-950: var(--color-amber-950);
+  --text-color-emerald-700: var(--color-emerald-700);
+  --text-color-emerald-800: var(--color-emerald-800);
+  --text-color-blue-700: var(--color-blue-700);
+  --text-color-purple-700: var(--color-purple-700);
+  --text-color-orange-700: var(--color-orange-700);
+}
+
 :root {
   color-scheme: light;
+}
+
+/* Screens only: paper stays light. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --background-color-white: #151f32;
+    --background-color-slate-800: #22304a;
+    --background-color-slate-900: #0f1829;
+
+    --color-slate-50: #0b1220;
+    --color-slate-100: #22304a;
+    --color-slate-200: #2a3850;
+    --color-slate-300: #465672;
+    --color-slate-400: #8393ab;
+    --color-slate-500: #9aa8bd;
+    --color-slate-600: #b3bfd0;
+    --color-slate-700: #cdd6e3;
+    --color-slate-800: #e3e9f1;
+    --color-slate-900: #f3f6fa;
+
+    --text-color-indigo-600: var(--color-indigo-300);
+    --text-color-indigo-700: var(--color-indigo-300);
+    --text-color-indigo-800: var(--color-indigo-200);
+    --text-color-red-600: var(--color-red-300);
+    --text-color-red-700: var(--color-red-300);
+    --text-color-amber-700: var(--color-amber-300);
+    --text-color-amber-800: var(--color-amber-200);
+    --text-color-amber-900: var(--color-amber-200);
+    --text-color-amber-950: var(--color-amber-100);
+    --text-color-emerald-700: var(--color-emerald-300);
+    --text-color-emerald-800: var(--color-emerald-200);
+    --text-color-blue-700: var(--color-blue-300);
+    --text-color-purple-700: var(--color-purple-300);
+    --text-color-orange-700: var(--color-orange-300);
+
+    /* Tints behind notices, badges and unread rows, and their borders. */
+    --color-indigo-50: #1e2547;
+    --color-indigo-100: #2b3268;
+    --color-red-50: #3a1b22;
+    --color-red-100: #4d2129;
+    --color-amber-50: #34270f;
+    --color-amber-100: #463512;
+    --color-emerald-50: #0f3029;
+    --color-emerald-100: #144036;
+    --color-blue-100: #1c3764;
+    --color-purple-100: #3f2763;
+    --color-orange-100: #4b2c15;
+    --border-color-indigo-200: #3d4690;
+    --border-color-red-200: #7a323d;
+    --border-color-amber-200: #6d531c;
+    --border-color-emerald-200: #1f6252;
+  }
+
+  /* The gap between a focused button and its ring. */
+  :root[data-theme="dark"] * {
+    --tw-ring-offset-color: var(--color-slate-50);
+  }
 }
 
 html,
@@ -13,6 +108,6 @@ body,
 body {
   margin: 0;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--color-slate-50);
+  color: var(--color-slate-900);
 }

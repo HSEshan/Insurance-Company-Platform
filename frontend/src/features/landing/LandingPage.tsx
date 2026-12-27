@@ -5,6 +5,7 @@ import { ExternalLink, ShieldCheck } from "lucide-react";
 import { api, apiDocsHref, getErrorMessage } from "../../lib/api";
 import { useAuthStore } from "../../stores/authStore";
 import { Alert, Button, buttonClass } from "../../components/ui";
+import { ThemeToggle } from "../../components/ThemeToggle";
 import { ChatWidget } from "../chat/ChatWidget";
 import type { Envelope, LoginResult, PublicConfig, UserRole } from "../../types";
 
@@ -147,6 +148,7 @@ export function LandingPage() {
             InsureCo
           </div>
           <div className="flex items-center gap-3 text-sm">
+            <ThemeToggle />
             {isAuthenticated ? (
               <Link
                 to="/dashboard"
@@ -213,7 +215,7 @@ export function LandingPage() {
               </div>
             </div>
 
-            <figure className="min-w-0 rounded-xl bg-white p-6 text-slate-800">
+            <figure className="min-w-0 rounded-xl border border-slate-200 bg-white p-6 text-slate-800">
               <figcaption>
                 <p className="font-semibold">Every price shows its working</p>
                 <p className="mt-1 text-sm text-slate-500">{EXAMPLE.driver}</p>

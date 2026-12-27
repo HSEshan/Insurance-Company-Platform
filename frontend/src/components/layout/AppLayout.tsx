@@ -21,6 +21,7 @@ import { getErrorMessage, logoutSession } from "../../lib/api";
 import { NotificationBell } from "../../features/notifications/NotificationBell";
 import type { UserRole } from "../../types";
 import { PageFallback } from "../lazyPage";
+import { ThemeToggle } from "../ThemeToggle";
 
 interface NavItem {
   to: string;
@@ -168,6 +169,7 @@ export function AppLayout() {
           </h1>
           {user && (
             <div className="flex items-center gap-4">
+              <ThemeToggle />
               <NotificationBell />
               <div className="text-right">
                 <p className="text-sm font-medium text-slate-800">

@@ -211,7 +211,7 @@ function MonthChart({ points }: { points: MonthCount[] }) {
                 x2={width - pad.right}
                 y1={y}
                 y2={y}
-                stroke="#e2e8f0"
+                stroke="var(--color-slate-200)"
                 strokeWidth="1"
               />
               <text
@@ -219,7 +219,7 @@ function MonthChart({ points }: { points: MonthCount[] }) {
                 y={y + 4}
                 textAnchor="end"
                 fontSize="12"
-                fill="#475569"
+                fill="var(--color-slate-600)"
               >
                 {tick}
               </text>
@@ -231,7 +231,7 @@ function MonthChart({ points }: { points: MonthCount[] }) {
           x2={width - pad.right}
           y1={baseline}
           y2={baseline}
-          stroke="#94a3b8"
+          stroke="var(--color-slate-400)"
           strokeWidth="1.5"
         />
         {points.map((point, index) => {
@@ -247,7 +247,7 @@ function MonthChart({ points }: { points: MonthCount[] }) {
                   width={barW}
                   height={Math.max(barH, 2)}
                   rx="3"
-                  fill="#4f46e5"
+                  fill="var(--color-indigo-500)"
                 />
               ) : null}
               {point.count > 0 ? (
@@ -257,7 +257,7 @@ function MonthChart({ points }: { points: MonthCount[] }) {
                   textAnchor="middle"
                   fontSize="12"
                   fontWeight="600"
-                  fill="#1e293b"
+                  fill="var(--color-slate-800)"
                 >
                   {point.count}
                 </text>
@@ -267,7 +267,7 @@ function MonthChart({ points }: { points: MonthCount[] }) {
                 y={baseline + 16}
                 textAnchor="middle"
                 fontSize="12"
-                fill="#475569"
+                fill="var(--color-slate-600)"
               >
                 {monthAbbrev(point.month)}
               </text>

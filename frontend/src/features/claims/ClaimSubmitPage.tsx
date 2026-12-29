@@ -90,7 +90,7 @@ export function ClaimSubmitPage() {
     <div className="mx-auto max-w-xl space-y-6">
       <div>
         <p className="text-sm text-slate-500">
-          <Link to="/claims" className="text-indigo-600 hover:underline">
+          <Link to="/claims" className="text-indigo-600 underline hover:no-underline">
             Claims
           </Link>{" "}
           / New

@@ -165,7 +165,7 @@ function PolicyDetail({ id, postPayment }: {
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-sm text-slate-500">
-            <Link to="/policies" className="text-indigo-600 hover:underline">
+            <Link to="/policies" className="text-indigo-600 underline hover:no-underline">
               Policies
             </Link>{" "}
             / {policy.policy_number}

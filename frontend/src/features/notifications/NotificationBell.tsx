@@ -67,6 +67,8 @@ export function NotificationBell() {
     };
   }, [open]);
 
+  const count = unread > 99 ? "99+" : String(unread);
+
   return (
     <div className="relative" ref={panelRef}>
       <button
@@ -75,12 +77,12 @@ export function NotificationBell() {
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100"
-        aria-label="Notifications"
+        aria-label={unread > 0 ? `Notifications, ${count} unread` : "Notifications"}
       >
         <Bell className="h-5 w-5" />
         {unread > 0 && (
           <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white">
-            {unread > 99 ? "99+" : unread}
+            {count}
           </span>
         )}
       </button>

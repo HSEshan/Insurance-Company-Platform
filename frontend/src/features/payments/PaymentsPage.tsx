@@ -188,7 +188,7 @@ export function PaymentsPage() {
 
       <p className="text-xs text-slate-500">
         Premium payments are recorded from a policy's billing card.{" "}
-        <Link to="/policies" className="text-indigo-600 hover:underline">
+        <Link to="/policies" className="text-indigo-600 underline hover:no-underline">
           Go to policies
         </Link>
       </p>

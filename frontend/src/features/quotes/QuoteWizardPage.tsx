@@ -419,7 +419,7 @@ export function QuoteWizardPage() {
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
         <p className="text-sm text-slate-500">
-          <Link to="/quotes" className="text-indigo-600 hover:underline">
+          <Link to="/quotes" className="text-indigo-600 underline hover:no-underline">
             Quotes
           </Link>{" "}
           / New

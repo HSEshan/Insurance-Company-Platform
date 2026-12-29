@@ -47,7 +47,7 @@ it("closes the notification panel with Escape and returns focus to the bell", as
     http.get(`${API}/notifications/unread-count`, () => ok({ unread: 0 })),
   );
   const user = page(<NotificationBell />, "customer");
-  const bell = button("Notifications");
+  const bell = button(/^Notifications/);
   await user.click(bell);
   expect(bell).toHaveAttribute("aria-expanded", "true");
   await user.tab();

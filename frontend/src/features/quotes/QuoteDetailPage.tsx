@@ -85,7 +85,7 @@ function QuoteDetail({ id }: { id: string | undefined }) {
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-sm text-slate-500">
-            <Link to="/quotes" className="text-indigo-600 hover:underline">
+            <Link to="/quotes" className="text-indigo-600 underline hover:no-underline">
               Quotes
             </Link>{" "}
             / {quote.id.slice(0, 8)}

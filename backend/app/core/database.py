@@ -14,6 +14,8 @@ engine = create_async_engine(
     str(settings.DATABASE_URL),
     echo=settings.APP_ENV == "development",
     pool_pre_ping=True,
+    # A failed statement ends up in the log with its values: names, messages, hashes.
+    hide_parameters=settings.APP_ENV != "development",
 )
 
 AsyncSessionLocal = async_sessionmaker(

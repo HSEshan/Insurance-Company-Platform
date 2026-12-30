@@ -15,4 +15,6 @@ COPY . .
 EXPOSE 8000
 
 # Apply migrations, then start the API server.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# exec: sh would keep the stop signal to itself, and Docker would kill the server
+# after 10 s in the middle of its requests.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 5"]
